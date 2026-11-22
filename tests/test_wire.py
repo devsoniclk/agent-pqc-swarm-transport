@@ -1,0 +1,127 @@
+"""
+Tests for Wire Handshake, Framing, and AEAD Attestation.
+"""
+
+import pytest
+from agent_pqc_swarm_transport.models import SecurityLevel
+from agent_pqc_swarm_transport.dsa import MLDSAEngine
+from agent_pqc_swarm_transport.wire import (
+    HandshakeInitiator,
+    HandshakeResponder,
+    WireTransportEngine,
+)
+
+
+def test_mutual_attestation_handshake_level_3():
+    client_did = "did:pqc:agent-client"
+    server_did = "did:pqc:agent-server"
+
+    dsa_engine = MLDSAEngine(SecurityLevel.LEVEL_3)
+    server_dsa_kp = dsa_engine.generate_keypair(server_did)
+    client_dsa_kp = dsa_engine.generate_keypair(client_did)
+
+    initiator = HandshakeInitiator(client_did=client_did, security_level=SecurityLevel.LEVEL_3)
+    responder = HandshakeResponder(server_did=server_did, server_dsa_kp=server_dsa_kp)
+
+    # 1. ClientHello
+    hello = initiator.create_client_hello()
+
+    # 2. ServerHello
+    server_hello, _ = responder.process_client_hello(hello, selected_level=SecurityLevel.LEVEL_3)
+
+    # 3. Client process ServerHello
+    conf, client_session, client_ratchet = initiator.process_server_hello(
+        server_hello,
+        server_dsa_kp.public_key_bytes(),
+        client_dsa_kp=client_dsa_kp,
+    )
+
+    # 4. Server completes handshake
+    server_session, server_ratchet = responder.complete_handshake(
+        conf,
+        client_dsa_kp.public_key_bytes(),
+    )
+
+    assert client_session.shared_master_secret_hex == server_session.shared_master_secret_hex
+    assert client_session.state.value == "established"
+    assert server_session.state.value == "established"
+
+    # Wire Packet exchange
+    payload = b"SECURE_PQC_TRANSACTION_PAYLOAD"
+    packet = WireTransportEngine.wrap_packet(client_session, client_ratchet, payload)
+
+    # Server unwraps packet
+    decrypted = WireTransportEngine.unwrap_packet(server_session, server_ratchet, packet)
+    assert decrypted == payload
+
+
+def test_wire_packet_tamper_detection():
+    client_did = "did:pqc:client"
+    server_did = "did:pqc:server"
+
+    dsa_engine = MLDSAEngine(SecurityLevel.LEVEL_3)
+    server_dsa_kp = dsa_engine.generate_keypair(server_did)
+    client_dsa_kp = dsa_engine.generate_keypair(client_did)
+
+    initiator = HandshakeInitiator(client_did, security_level=SecurityLevel.LEVEL_3)
+    responder = HandshakeResponder(server_did, server_dsa_kp)
+
+    hello = initiator.create_client_hello()
+    server_hello, _ = responder.process_client_hello(hello, selected_level=SecurityLevel.LEVEL_3)
+    conf, client_session, client_ratchet = initiator.process_server_hello(
+        server_hello, server_dsa_kp.public_key_bytes(), client_dsa_kp=client_dsa_kp
+    )
+    server_session, server_ratchet = responder.complete_handshake(conf, client_dsa_kp.public_key_bytes())
+
+    packet = WireTransportEngine.wrap_packet(client_session, client_ratchet, b"CONFIDENTIAL")
+
+    # Tamper with ciphertext
+    ct_tampered = bytearray(packet.ciphertext_bytes())
+    ct_tampered[0] ^= 0x01
+    bad_packet = packet.model_copy(update={"ciphertext_hex": bytes(ct_tampered).hex()})
+
+    with pytest.raises(ValueError, match="AEAD authentication decryption failed"):
+        WireTransportEngine.unwrap_packet(server_session, server_ratchet, bad_packet)
+
+
+def test_hybrid_wire_handshake_end_to_end():
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    client_did = "did:pqc:agent-client-hybrid"
+    server_did = "did:pqc:agent-server-hybrid"
+
+    dsa_engine = MLDSAEngine(SecurityLevel.LEVEL_3)
+    server_dsa_kp = dsa_engine.generate_keypair(server_did)
+    server_classical_priv = ed25519.Ed25519PrivateKey.generate()
+    server_classical_pub = server_classical_priv.public_key().public_bytes_raw()
+
+    client_dsa_kp = dsa_engine.generate_keypair(client_did)
+    client_classical_priv = ed25519.Ed25519PrivateKey.generate()
+    client_classical_pub = client_classical_priv.public_key().public_bytes_raw()
+
+    initiator = HandshakeInitiator(client_did=client_did, security_level=SecurityLevel.HYBRID)
+    responder = HandshakeResponder(
+        server_did=server_did,
+        server_dsa_kp=server_dsa_kp,
+        server_classical_dsa_priv=server_classical_priv,
+    )
+
+    # Handshake
+    hello = initiator.create_client_hello()
+    server_hello, _ = responder.process_client_hello(hello, selected_level=SecurityLevel.HYBRID)
+
+    conf, client_session, client_ratchet = initiator.process_server_hello(
+        server_hello,
+        server_dsa_kp.public_key_bytes(),
+        server_classical_dsa_pk_bytes=server_classical_pub,
+        client_dsa_kp=client_dsa_kp,
+        client_classical_dsa_priv=client_classical_priv,
+    )
+
+    server_session, server_ratchet = responder.complete_handshake(
+        conf,
+        client_dsa_kp.public_key_bytes(),
+        client_classical_dsa_pk_bytes=client_classical_pub,
+    )
+
+    assert client_session.shared_master_secret_hex == server_session.shared_master_secret_hex
+    assert client_session.state.value == "established"
