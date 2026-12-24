@@ -169,3 +169,28 @@ def test_mcp_stdio_tool_error_keeps_request_id(monkeypatch):
     ])
     assert [msg["id"] for msg in out] == [7, 8]
     assert all("error" in msg for msg in out)
+
+
+@pytest.mark.parametrize("level", ["level_1", "level_3", "level_5"])
+def test_mcp_capability_token_uses_issuer_security_level(level):
+    from agent_pqc_swarm_transport.identity import PQCIdentityEngine
+    from agent_pqc_swarm_transport.models import PQCCapabilityToken
+
+    server = FastMCPServer()
+    kp = server.dispatch("pqc_generate_keypair", {
+        "key_type": "dsa",
+        "security_level": level,
+        "signer_did": "did:pqc:issuer",
+    })
+    token_res = server.dispatch("pqc_issue_capability_token", {
+        "issuer_sk_hex": kp["private_key_hex"],
+        "issuer_did": kp["signer_did"],
+        "subject_did": "did:pqc:worker",
+        "capabilities_csv": "read,write",
+        "security_level": level,
+    })
+    token = PQCCapabilityToken(**token_res)
+    assert token.signature.algorithm == kp["algorithm"]
+    assert PQCIdentityEngine.verify_capability_token(
+        token, bytes.fromhex(kp["public_key_hex"]), required_capability="write"
+    )
