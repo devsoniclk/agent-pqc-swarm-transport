@@ -8,7 +8,11 @@ import enum
 import json
 import time
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+#: Largest UTF-8 size of a string field that carries a 2 byte length prefix
+#: in WirePacketHeader.to_associated_data().
+MAX_AD_FIELD_BYTES = 0xFFFF
 
 
 class SecurityLevel(str, enum.Enum):
@@ -105,6 +109,14 @@ class WirePacketHeader(BaseModel):
     recipient_did: str = Field(..., description="Recipient agent DID")
     timestamp: float = Field(default_factory=time.time)
 
+    @field_validator("session_id", "sender_did", "recipient_did")
+    @classmethod
+    def _fits_length_prefix(cls, value: str) -> str:
+        size = len(value.encode("utf-8"))
+        if size > MAX_AD_FIELD_BYTES:
+            raise ValueError(f"is {size} bytes long, more than its {MAX_AD_FIELD_BYTES} byte wire field allows")
+        return value
+
     def to_associated_data(self) -> bytes:
         """Deterministic binary canonical serialization for AEAD associated data."""
         # version (1B) | flags (1B) | seq (8B BE) | epoch (4B BE) | session_id | sender_did | recipient_did
@@ -121,6 +133,16 @@ class WirePacketHeader(BaseModel):
         ):
             if not 0 <= value <= limit:
                 raise ValueError(f"Packet header {name} {value} does not fit its wire field")
+        for name, encoded in (
+            ("session_id", sid_bytes),
+            ("sender_did", s_bytes),
+            ("recipient_did", r_bytes),
+        ):
+            if len(encoded) > MAX_AD_FIELD_BYTES:
+                raise ValueError(
+                    f"Packet header {name} is {len(encoded)} bytes long, "
+                    f"more than its {MAX_AD_FIELD_BYTES} byte wire field allows"
+                )
         raw = bytearray()
         raw.append(self.version)
         raw.append(self.flags)
