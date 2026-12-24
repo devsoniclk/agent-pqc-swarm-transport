@@ -176,3 +176,39 @@ def test_reordered_packets_decrypt():
 
     assert WireTransportEngine.unwrap_packet(server_session, server_ratchet, second) == b"second"
     assert WireTransportEngine.unwrap_packet(server_session, server_ratchet, first) == b"first"
+
+
+def _pending_handshake():
+    dsa_engine = MLDSAEngine(SecurityLevel.LEVEL_3)
+    server_dsa_kp = dsa_engine.generate_keypair("did:pqc:server")
+    client_dsa_kp = dsa_engine.generate_keypair("did:pqc:client")
+    initiator = HandshakeInitiator("did:pqc:client", security_level=SecurityLevel.LEVEL_3)
+    responder = HandshakeResponder("did:pqc:server", server_dsa_kp)
+    hello = initiator.create_client_hello()
+    server_hello, _ = responder.process_client_hello(hello, selected_level=SecurityLevel.LEVEL_3)
+    conf, _, _ = initiator.process_server_hello(
+        server_hello, server_dsa_kp.public_key_bytes(), client_dsa_kp=client_dsa_kp
+    )
+    return responder, conf, client_dsa_kp
+
+
+def test_client_cannot_claim_another_did_in_confirmation():
+    responder, conf, client_dsa_kp = _pending_handshake()
+    spoofed_sig = conf.client_signature.model_copy(update={"signer_did": "did:pqc:admin"})
+    spoofed = conf.model_copy(update={"client_signature": spoofed_sig})
+
+    with pytest.raises(ValueError, match="Signer DID does not match"):
+        responder.complete_handshake(spoofed, client_dsa_kp.public_key_bytes())
+
+
+def test_server_session_peer_is_client_hello_did():
+    responder, conf, client_dsa_kp = _pending_handshake()
+    session, _ = responder.complete_handshake(conf, client_dsa_kp.public_key_bytes())
+    assert session.peer_did == "did:pqc:client"
+
+
+def test_confirmation_for_another_session_is_rejected():
+    responder, conf, client_dsa_kp = _pending_handshake()
+    other = conf.model_copy(update={"session_id": "00" * 16})
+    with pytest.raises(ValueError, match="Session ID mismatch"):
+        responder.complete_handshake(other, client_dsa_kp.public_key_bytes())

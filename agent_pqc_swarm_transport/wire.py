@@ -216,6 +216,7 @@ class HandshakeResponder:
         sign transcript with ML-DSA, and return ServerHello.
         """
         self.session_id = client_hello.session_id
+        self.client_did = client_hello.client_did
         self.selected_level = selected_level
         self.transcript_parts.append(client_hello.model_dump_json().encode("utf-8"))
 
@@ -291,6 +292,13 @@ class HandshakeResponder:
         """Verify client Key Confirmation and establish active session."""
         if self.state != HandshakeState.SERVER_HELLO_SENT:
             raise ValueError(f"Invalid state for completing handshake: {self.state}")
+        if confirmation.session_id != self.session_id:
+            raise ValueError("Session ID mismatch in HandshakeConfirmation")
+        # The client identity is the DID from ClientHello, which the transcript
+        # binds. signer_did is not covered by any signature, so it must agree.
+        if confirmation.client_signature.signer_did != self.client_did:
+            self.state = HandshakeState.REJECTED
+            raise ValueError("Mutual wire attestation failure: Signer DID does not match ClientHello")
 
         h_final = _hash_transcript(self.transcript_parts)
         mac_key = hashlib.sha256(self.shared_master_secret + b"confirmation-mac").digest()
@@ -323,7 +331,7 @@ class HandshakeResponder:
         session = TransportSession(
             session_id=self.session_id,
             state=self.state,
-            peer_did=confirmation.client_signature.signer_did,
+            peer_did=self.client_did,
             local_did=self.server_did,
             security_level=self.selected_level,
             shared_master_secret_hex=self.shared_master_secret.hex(),
