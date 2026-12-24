@@ -416,3 +416,27 @@ def test_wrap_packet_with_oversized_did_raises_value_error():
     client_session.local_did = "did:pqc:" + "x" * 0x10000
     with pytest.raises(ValueError):
         WireTransportEngine.wrap_packet(client_session, client_ratchet, b"payload")
+
+
+def test_malformed_client_hello_leaves_responder_ready_for_the_real_one():
+    dsa_engine = MLDSAEngine(SecurityLevel.LEVEL_1)
+    server_dsa_kp = dsa_engine.generate_keypair("did:pqc:server")
+    client_dsa_kp = dsa_engine.generate_keypair("did:pqc:client")
+    responder = HandshakeResponder("did:pqc:server", server_dsa_kp)
+
+    stray = HandshakeInitiator("did:pqc:client", security_level=SecurityLevel.LEVEL_1).create_client_hello()
+    malformed = stray.model_copy(update={"client_kem_pk_hex": "00"})
+    with pytest.raises(ValueError, match="public key length"):
+        responder.process_client_hello(malformed, selected_level=SecurityLevel.LEVEL_1)
+    assert responder.state.value == "idle"
+    assert responder.transcript_parts == []
+
+    initiator = HandshakeInitiator("did:pqc:client", security_level=SecurityLevel.LEVEL_1)
+    hello = initiator.create_client_hello()
+    server_hello, _ = responder.process_client_hello(hello, selected_level=SecurityLevel.LEVEL_1)
+    conf, client_session, _ = initiator.process_server_hello(
+        server_hello, server_dsa_kp.public_key_bytes(), client_dsa_kp=client_dsa_kp
+    )
+    server_session, _ = responder.complete_handshake(conf, client_dsa_kp.public_key_bytes())
+    assert server_session.session_id == hello.session_id
+    assert server_session.shared_master_secret_hex == client_session.shared_master_secret_hex

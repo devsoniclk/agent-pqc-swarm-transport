@@ -246,10 +246,9 @@ class HandshakeResponder:
             # Answering with ML-KEM alone would label a non hybrid session hybrid.
             self.state = HandshakeState.REJECTED
             raise ValueError("Hybrid ClientHello carries no X25519 public key")
-        self.session_id = client_hello.session_id
-        self.client_did = client_hello.client_did
-        self.selected_level = selected_level
-        self.transcript_parts.append(client_hello.model_dump_json().encode("utf-8"))
+        # Work on locals and commit them only once the ServerHello is ready, so
+        # a malformed hello leaves the responder untouched for the real one.
+        transcript_parts = [client_hello.model_dump_json().encode("utf-8")]
 
         peer_pqc_pk = bytes.fromhex(client_hello.client_kem_pk_hex)
 
@@ -257,19 +256,17 @@ class HandshakeResponder:
         if selected_level == SecurityLevel.HYBRID:
             hybrid_kem = HybridKEMEngine()
             peer_classical_pk = bytes.fromhex(client_hello.client_classical_pk_hex)
-            h_trans = _hash_transcript(self.transcript_parts)
+            h_trans = _hash_transcript(transcript_parts)
             pqc_ct, ephemeral_pub, shared_sec = hybrid_kem.encapsulate(
                 peer_pqc_pk,
                 peer_classical_pk,
                 salt=h_trans,
             )
             server_classical_pub_hex = ephemeral_pub.hex()
-            self.shared_master_secret = shared_sec
         else:
             ml_kem = MLKEMEngine(selected_level)
             pqc_ct, shared_sec = ml_kem.encapsulate(peer_pqc_pk)
             server_classical_pub_hex = None
-            self.shared_master_secret = shared_sec
 
         # 2. Construct ServerHello without signature
         dummy_sig = WireSignature(
@@ -278,7 +275,7 @@ class HandshakeResponder:
             signer_did=self.server_did,
         )
         server_hello_draft = ServerHello(
-            session_id=self.session_id,
+            session_id=client_hello.session_id,
             server_did=self.server_did,
             server_nonce_hex=self.server_nonce.hex(),
             selected_security_level=selected_level,
@@ -289,7 +286,7 @@ class HandshakeResponder:
 
         unsigned_dict = server_hello_draft.model_dump(exclude={"server_signature", "timestamp"})
         server_bytes_for_sig = json.dumps(unsigned_dict, sort_keys=True).encode("utf-8")
-        transcript_hash = _hash_transcript(self.transcript_parts + [server_bytes_for_sig])
+        transcript_hash = _hash_transcript(transcript_parts + [server_bytes_for_sig])
 
         # 3. Sign transcript
         if selected_level == SecurityLevel.HYBRID and self.server_classical_dsa_priv:
@@ -309,7 +306,13 @@ class HandshakeResponder:
             )
 
         server_hello = server_hello_draft.model_copy(update={"server_signature": server_sig})
-        self.transcript_parts.append(server_hello.model_dump_json().encode("utf-8"))
+        transcript_parts.append(server_hello.model_dump_json().encode("utf-8"))
+
+        self.session_id = client_hello.session_id
+        self.client_did = client_hello.client_did
+        self.selected_level = selected_level
+        self.shared_master_secret = shared_sec
+        self.transcript_parts = transcript_parts
         self.state = HandshakeState.SERVER_HELLO_SENT
 
         return server_hello, self.shared_master_secret
