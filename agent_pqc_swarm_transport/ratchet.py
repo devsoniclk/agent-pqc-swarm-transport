@@ -23,19 +23,29 @@ class SlidingReplayWindow:
         self.max_seq: int = -1
         self.bitmap: int = 0  # 64-bit bitmask
 
-    def check_and_update(self, seq: int) -> bool:
+    def check(self, seq: int) -> bool:
         """
-        Check if sequence number is valid and unplayed, then atomically update window.
-        Returns True if sequence is valid, False if duplicate or out of window.
+        Return True if the sequence number is unplayed and inside the window,
+        without changing the window.
         """
         if seq < 0:
             return False
+        if self.max_seq == -1 or seq > self.max_seq:
+            return True
+        diff = self.max_seq - seq
+        if diff >= self.window_size:
+            # Too old, fell out of window
+            return False
+        # Bit already set means replay
+        return (self.bitmap & (1 << diff)) == 0
 
+    def update(self, seq: int) -> None:
+        """Mark a sequence number as seen. Call only after check() passed."""
         # First packet
         if self.max_seq == -1:
             self.max_seq = seq
             self.bitmap = 1
-            return True
+            return
 
         if seq > self.max_seq:
             # Advance window
@@ -47,19 +57,18 @@ class SlidingReplayWindow:
             self.max_seq = seq
             # Mask to window_size
             self.bitmap &= (1 << self.window_size) - 1
-            return True
         else:
-            # seq <= max_seq
-            diff = self.max_seq - seq
-            if diff >= self.window_size:
-                # Too old, fell out of window
-                return False
-            # Check if bit already set (replay)
-            if (self.bitmap & (1 << diff)) != 0:
-                return False
-            # Mark bit as seen
-            self.bitmap |= (1 << diff)
-            return True
+            self.bitmap |= (1 << (self.max_seq - seq))
+
+    def check_and_update(self, seq: int) -> bool:
+        """
+        Check if sequence number is valid and unplayed, then atomically update window.
+        Returns True if sequence is valid, False if duplicate or out of window.
+        """
+        if not self.check(seq):
+            return False
+        self.update(seq)
+        return True
 
 
 class PQCRatchetSession:
@@ -114,23 +123,40 @@ class PQCRatchetSession:
         self.send_seq += 1
         return message_key, seq
 
-    def step_recv_key(self, seq: int) -> bytes:
-        """
-        Validate sequence counter against sliding replay window and derive message decryption key.
-        """
-        if not self.replay_window.check_and_update(seq):
-            raise ValueError(f"Replay attack detected or packet sequence {seq} expired")
-
+    def _derive_recv(self) -> bytes:
         hkdf = HKDF(
             algorithm=hashes.SHA256(),
             length=64,
             salt=b"PQC-Send-Message-Ratchet",
             info=f"epoch-{self.ratchet_epoch}".encode("utf-8"),
         )
-        # Advance receive chain
-        derived = hkdf.derive(self.recv_chain_key)
-        self.recv_chain_key = derived[:32]
-        return derived[32:]
+        return hkdf.derive(self.recv_chain_key)
+
+    def peek_recv_key(self, seq: int) -> bytes:
+        """
+        Validate sequence counter against the sliding replay window and derive the
+        message decryption key without changing any state. Call commit_recv_key()
+        once the packet has authenticated, so that a forged packet cannot burn a
+        sequence number or move the receive chain.
+        """
+        if not self.replay_window.check(seq):
+            raise ValueError(f"Replay attack detected or packet sequence {seq} expired")
+        return self._derive_recv()[32:]
+
+    def commit_recv_key(self, seq: int) -> None:
+        """Mark seq as received and advance the receive chain."""
+        if not self.replay_window.check(seq):
+            raise ValueError(f"Replay attack detected or packet sequence {seq} expired")
+        self.recv_chain_key = self._derive_recv()[:32]
+        self.replay_window.update(seq)
+
+    def step_recv_key(self, seq: int) -> bytes:
+        """
+        Validate sequence counter against sliding replay window and derive message decryption key.
+        """
+        key = self.peek_recv_key(seq)
+        self.commit_recv_key(seq)
+        return key
 
     def advance_kem_epoch(self, new_kem_shared_secret: bytes) -> None:
         """
