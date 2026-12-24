@@ -19,7 +19,10 @@ from agent_pqc_swarm_transport.dsa import MLDSAEngine
 from agent_pqc_swarm_transport.wire import WireTransportEngine, TransportSession, HandshakeState
 from agent_pqc_swarm_transport.ratchet import PQCRatchetSession
 from agent_pqc_swarm_transport.identity import PQCIdentityEngine
+from agent_pqc_swarm_transport import __version__
 
+#: MCP protocol revision this server speaks when the client does not name one.
+MCP_PROTOCOL_VERSION = "2024-11-05"
 
 TOOLS_REGISTRY: Dict[str, Dict[str, Any]] = {
     "pqc_generate_keypair": {
@@ -248,7 +251,25 @@ class FastMCPServer:
                 method = req.get("method")
                 req_id = req.get("id")
 
-                if method == "tools/list":
+                # JSON-RPC notifications carry no id and must not be answered,
+                # e.g. the "notifications/initialized" an MCP client sends.
+                if "id" not in req:
+                    continue
+
+                if method == "initialize":
+                    params = req.get("params") or {}
+                    res = {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "protocolVersion": params.get("protocolVersion", MCP_PROTOCOL_VERSION),
+                            "capabilities": {"tools": {}},
+                            "serverInfo": {"name": "agent-pqc-swarm-transport", "version": __version__},
+                        },
+                    }
+                elif method == "ping":
+                    res = {"jsonrpc": "2.0", "id": req_id, "result": {}}
+                elif method == "tools/list":
                     tools_list = []
                     for name, spec in self.tools.items():
                         tools_list.append({
