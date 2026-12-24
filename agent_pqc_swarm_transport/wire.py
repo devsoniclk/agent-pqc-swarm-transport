@@ -68,6 +68,9 @@ class HandshakeInitiator:
 
     def create_client_hello(self) -> ClientHello:
         """Create initial ClientHello message."""
+        # A second hello would be added to the transcript and break the handshake.
+        if self.state != HandshakeState.IDLE:
+            raise ValueError(f"Invalid state for creating ClientHello: {self.state}")
         hello = ClientHello(
             session_id=self.session_id,
             client_did=self.client_did,
@@ -230,6 +233,10 @@ class HandshakeResponder:
         Process ClientHello, encapsulate quantum-resistant shared secret,
         sign transcript with ML-DSA, and return ServerHello.
         """
+        # One responder serves one handshake; a second hello would overwrite
+        # the session and grow the transcript of the one in progress.
+        if self.state != HandshakeState.IDLE:
+            raise ValueError(f"Invalid state for processing ClientHello: {self.state}")
         if selected_level not in client_hello.supported_security_levels:
             self.state = HandshakeState.REJECTED
             raise ValueError(

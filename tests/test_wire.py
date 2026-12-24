@@ -342,3 +342,21 @@ def test_client_refuses_hybrid_server_hello_without_x25519_key():
             server_hello, server_dsa_kp.public_key_bytes(), client_dsa_kp=client_dsa_kp
         )
     assert initiator.state.value == "rejected"
+
+
+def test_handshake_parties_refuse_a_second_hello():
+    server_dsa_kp = MLDSAEngine(SecurityLevel.LEVEL_1).generate_keypair("did:pqc:server")
+    initiator = HandshakeInitiator("did:pqc:client", security_level=SecurityLevel.LEVEL_1)
+    responder = HandshakeResponder("did:pqc:server", server_dsa_kp)
+
+    hello = initiator.create_client_hello()
+    with pytest.raises(ValueError, match="Invalid state"):
+        initiator.create_client_hello()
+
+    responder.process_client_hello(hello, selected_level=SecurityLevel.LEVEL_1)
+    other = HandshakeInitiator("did:pqc:other", security_level=SecurityLevel.LEVEL_1)
+    with pytest.raises(ValueError, match="Invalid state"):
+        responder.process_client_hello(other.create_client_hello(), selected_level=SecurityLevel.LEVEL_1)
+    # The handshake already in progress is untouched.
+    assert responder.client_did == "did:pqc:client"
+    assert len(responder.transcript_parts) == 2
