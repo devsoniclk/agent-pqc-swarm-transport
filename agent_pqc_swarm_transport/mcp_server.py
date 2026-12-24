@@ -145,11 +145,13 @@ class FastMCPServer:
                 engine = MLKEMEngine(level)
                 kp = engine.generate_keypair()
                 return kp.model_dump()
-            else:
+            elif key_type == "dsa":
                 dsa_engine = MLDSAEngine(level)
                 did = args.get("signer_did") or f"did:pqc:agent-{level_str}"
                 dsa_kp = dsa_engine.generate_keypair(did)
                 return dsa_kp.model_dump()
+            # A typo must not quietly hand back a signing key for a KEM request.
+            raise ValueError(f"Unknown key_type {key_type!r}, expected 'kem' or 'dsa'")
 
         elif tool_name == "pqc_encapsulate":
             pk_bytes = bytes.fromhex(args["peer_kem_pk_hex"])

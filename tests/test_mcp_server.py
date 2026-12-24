@@ -215,3 +215,10 @@ def test_mcp_stdio_uses_standard_codes_for_malformed_input(monkeypatch):
     assert out[1]["error"]["code"] == -32600  # Invalid Request
     assert out[2]["error"]["code"] == -32600  # Invalid Request: no method
     assert out[3]["result"] == {}
+
+
+@pytest.mark.parametrize("key_type", ["KEM", "kyber", "", None])
+def test_mcp_generate_keypair_rejects_unknown_key_type(key_type):
+    server = FastMCPServer()
+    with pytest.raises(ValueError, match="key_type"):
+        server.dispatch("pqc_generate_keypair", {"key_type": key_type, "security_level": "level_1"})
