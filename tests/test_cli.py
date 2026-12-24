@@ -43,3 +43,18 @@ def test_cli_keygen_dsa_and_hybrid():
     res2 = runner.invoke(main, ["keygen", "--type", "kem", "--level", "hybrid"])
     assert res2.exit_code == 0
     assert "ML-KEM-768" in res2.output
+
+
+def test_cli_handshake_rejects_unknown_level():
+    runner = CliRunner()
+    res = runner.invoke(main, ["handshake", "--level", "bogus"])
+    assert res.exit_code == 2
+    assert "Invalid value for '--level'" in res.output
+    assert not isinstance(res.exception, ValueError)
+
+
+def test_cli_benchmark_rejects_zero_iterations():
+    runner = CliRunner()
+    res = runner.invoke(main, ["benchmark", "--iterations", "0"])
+    assert res.exit_code == 2
+    assert "Invalid value for '--iterations'" in res.output
