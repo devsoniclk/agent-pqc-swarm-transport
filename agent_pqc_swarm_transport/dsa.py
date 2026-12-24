@@ -209,7 +209,7 @@ class MLDSAEngine:
 
             w1_bytes = bytearray()
             for w in w_vec:
-                w1_i = _high_bits(w, self.alpha, DILITHIUM_Q)
+                w1_i = _high_bits(w, self.alpha, DILITHIUM_Q) % self.m
                 w1_bytes.extend(w1_i.astype(np.uint8).tobytes())
 
             c_hash = hashlib.shake_256(mu + bytes(w1_bytes)).digest(32)
@@ -230,14 +230,24 @@ class MLDSAEngine:
                 nonce += 1
                 continue
 
-            # Hint computation: h_i = (high_bits(w) - high_bits(w - c * s2)) mod m
+            # The public key carries the full t, so the verifier recomputes
+            # w - c * s2 exactly and needs no hint. Reject any attempt whose low
+            # bits sit within beta of a rounding boundary: that keeps
+            # high_bits(w - c * s2) == high_bits(w) and keeps s2 hidden.
             h_vec = []
             for i in range(k):
                 cs2 = self.ring.multiply(c_poly, s2_vec[i])
                 cs2_c = np.where(cs2 > DILITHIUM_Q // 2, cs2 - DILITHIUM_Q, cs2)
                 r_i = (w_vec[i] - cs2_c) % DILITHIUM_Q
-                h_i = (_high_bits(w_vec[i], self.alpha, DILITHIUM_Q) - _high_bits(r_i, self.alpha, DILITHIUM_Q)) % self.m
-                h_vec.append(h_i)
+                r0 = r_i % self.alpha
+                if np.any(r0 < self.params.beta) or np.any(r0 >= self.alpha - self.params.beta):
+                    rejected = True
+                    break
+                h_vec.append(np.zeros(N, dtype=np.int64))
+
+            if rejected:
+                nonce += 1
+                continue
 
             sig_bytes = bytearray(c_hash)
             for z in z_vec:
@@ -259,6 +269,12 @@ class MLDSAEngine:
             gamma1 = self.params.gamma1
             bound = gamma1 - self.params.beta
 
+            if len(public_key_bytes) != 32 + k * N * 4:
+                return False
+            sig_raw = signature.pqc_signature_bytes()
+            if len(sig_raw) != 32 + l * N * 4 + k * N:
+                return False
+
             rho = public_key_bytes[:32]
             t_vec = []
             offset = 32
@@ -267,7 +283,6 @@ class MLDSAEngine:
                 t_vec.append(np.frombuffer(t_raw, dtype=np.int32).astype(np.int64))
                 offset += N * 4
 
-            sig_raw = signature.pqc_signature_bytes()
             c_hash = sig_raw[:32]
             offset = 32
 
@@ -280,10 +295,15 @@ class MLDSAEngine:
                 z_vec.append(z_i)
                 offset += N * 4
 
+            # Honest signers always emit an all-zero hint (see sign). A nonzero
+            # hint would let anyone steer w1' to any value and forge signatures.
             h_vec = []
             for _ in range(k):
                 h_raw = sig_raw[offset : offset + N]
-                h_vec.append(np.frombuffer(h_raw, dtype=np.uint8).astype(np.int64))
+                h_i = np.frombuffer(h_raw, dtype=np.uint8).astype(np.int64)
+                if np.any(h_i != 0):
+                    return False
+                h_vec.append(h_i)
                 offset += N
 
             c_poly = self._sample_challenge(c_hash)
