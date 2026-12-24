@@ -277,6 +277,9 @@ class FastMCPServer:
 
                 if method == "initialize":
                     params = req.get("params") or {}
+                    if not isinstance(params, dict):
+                        self._write_error(req_id, -32602, "Invalid params: params must be an object")
+                        continue
                     res = {
                         "jsonrpc": "2.0",
                         "id": req_id,
@@ -298,9 +301,26 @@ class FastMCPServer:
                         })
                     res = {"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools_list}}
                 elif method == "tools/call":
-                    params = req.get("params", {})
+                    # A request the server cannot route is the client's mistake
+                    # (-32602); -32000 stays for tools that fail while running.
+                    params = req.get("params")
+                    if not isinstance(params, dict):
+                        self._write_error(req_id, -32602, "Invalid params: params must be an object")
+                        continue
                     name = params.get("name")
+                    if not isinstance(name, str) or name not in self.tools:
+                        self._write_error(req_id, -32602, f"Invalid params: unknown tool {name!r}")
+                        continue
                     args = params.get("arguments", {})
+                    if not isinstance(args, dict):
+                        self._write_error(req_id, -32602, "Invalid params: arguments must be an object")
+                        continue
+                    missing = [k for k in self.tools[name]["parameters"].get("required", []) if k not in args]
+                    if missing:
+                        self._write_error(
+                            req_id, -32602, f"Invalid params: {name} is missing {', '.join(missing)}"
+                        )
+                        continue
                     out = self.dispatch(name, args)
                     res = {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": json.dumps(out)}]}}
                 else:
