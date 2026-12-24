@@ -294,3 +294,51 @@ def test_client_without_signing_key_gets_a_clear_error():
         initiator.process_server_hello(server_hello, server_dsa_kp.public_key_bytes())
     # Nothing was consumed, so the client can still finish with its key.
     assert initiator.state.value == "client_hello_sent"
+
+
+def test_server_refuses_hybrid_client_hello_without_x25519_key():
+    server_dsa_kp = MLDSAEngine(SecurityLevel.HYBRID).generate_keypair("did:pqc:server")
+    initiator = HandshakeInitiator("did:pqc:client", security_level=SecurityLevel.HYBRID)
+    responder = HandshakeResponder("did:pqc:server", server_dsa_kp)
+
+    hello = initiator.create_client_hello()
+    stripped = hello.model_copy(update={"client_classical_pk_hex": None})
+    with pytest.raises(ValueError, match="X25519"):
+        responder.process_client_hello(stripped, selected_level=SecurityLevel.HYBRID)
+    assert responder.state.value == "rejected"
+
+
+def test_client_refuses_hybrid_server_hello_without_x25519_key():
+    import json
+
+    from agent_pqc_swarm_transport.kem import MLKEMEngine
+    from agent_pqc_swarm_transport.models import ServerHello, WireSignature
+    from agent_pqc_swarm_transport.wire import _hash_transcript
+
+    dsa = MLDSAEngine(SecurityLevel.HYBRID)
+    server_dsa_kp = dsa.generate_keypair("did:pqc:server")
+    client_dsa_kp = dsa.generate_keypair("did:pqc:client")
+    initiator = HandshakeInitiator("did:pqc:client", security_level=SecurityLevel.HYBRID)
+    hello = initiator.create_client_hello()
+
+    # A server that signs a hybrid ServerHello carrying only the ML-KEM part.
+    ct, _ = MLKEMEngine(SecurityLevel.HYBRID).encapsulate(bytes.fromhex(hello.client_kem_pk_hex))
+    draft = ServerHello(
+        session_id=hello.session_id,
+        server_did="did:pqc:server",
+        server_nonce_hex="00" * 32,
+        selected_security_level=SecurityLevel.HYBRID,
+        server_kem_ciphertext=ct,
+        server_classical_pk_hex=None,
+        server_signature=WireSignature(algorithm="ML-DSA-65", pqc_signature_hex="", signer_did="did:pqc:server"),
+    )
+    unsigned = json.dumps(draft.model_dump(exclude={"server_signature", "timestamp"}), sort_keys=True)
+    transcript_hash = _hash_transcript(initiator.transcript_parts + [unsigned.encode("utf-8")])
+    sig = dsa.sign(transcript_hash, server_dsa_kp.private_key_bytes(), "did:pqc:server")
+    server_hello = draft.model_copy(update={"server_signature": sig})
+
+    with pytest.raises(ValueError, match="X25519"):
+        initiator.process_server_hello(
+            server_hello, server_dsa_kp.public_key_bytes(), client_dsa_kp=client_dsa_kp
+        )
+    assert initiator.state.value == "rejected"
