@@ -106,6 +106,11 @@ class HandshakeInitiator:
                 f"Server selected security level {server_hello.selected_security_level.value}, "
                 f"which the client did not offer"
             )
+        if self.security_level == SecurityLevel.HYBRID and not server_hello.server_classical_pk_hex:
+            # Without the X25519 share the session would rest on ML-KEM alone
+            # while still being labelled hybrid.
+            self.state = HandshakeState.REJECTED
+            raise ValueError("Hybrid ServerHello carries no X25519 public key")
 
         # 1. Verify server signature over transcript
         unsigned_server_hello = server_hello.model_dump(exclude={"server_signature", "timestamp"})
@@ -134,7 +139,7 @@ class HandshakeInitiator:
 
         # 2. Decapsulate shared master secret
         ct_bytes = server_hello.server_kem_ciphertext.ciphertext_bytes()
-        if self.security_level == SecurityLevel.HYBRID and self.classical_priv and server_hello.server_classical_pk_hex:
+        if self.security_level == SecurityLevel.HYBRID:
             peer_classical_pub = bytes.fromhex(server_hello.server_classical_pk_hex)
             h_trans = _hash_transcript([self.transcript_parts[0]])
             self.shared_master_secret = self.hybrid_kem.decapsulate(
@@ -230,6 +235,10 @@ class HandshakeResponder:
             raise ValueError(
                 f"Security level {selected_level.value} is not offered in ClientHello"
             )
+        if selected_level == SecurityLevel.HYBRID and not client_hello.client_classical_pk_hex:
+            # Answering with ML-KEM alone would label a non hybrid session hybrid.
+            self.state = HandshakeState.REJECTED
+            raise ValueError("Hybrid ClientHello carries no X25519 public key")
         self.session_id = client_hello.session_id
         self.client_did = client_hello.client_did
         self.selected_level = selected_level
@@ -238,7 +247,7 @@ class HandshakeResponder:
         peer_pqc_pk = bytes.fromhex(client_hello.client_kem_pk_hex)
 
         # 1. Encapsulate
-        if selected_level == SecurityLevel.HYBRID and client_hello.client_classical_pk_hex:
+        if selected_level == SecurityLevel.HYBRID:
             hybrid_kem = HybridKEMEngine()
             peer_classical_pk = bytes.fromhex(client_hello.client_classical_pk_hex)
             h_trans = _hash_transcript(self.transcript_parts)
