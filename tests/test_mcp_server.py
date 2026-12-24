@@ -222,3 +222,34 @@ def test_mcp_generate_keypair_rejects_unknown_key_type(key_type):
     server = FastMCPServer()
     with pytest.raises(ValueError, match="key_type"):
         server.dispatch("pqc_generate_keypair", {"key_type": key_type, "security_level": "level_1"})
+
+
+def test_mcp_stdio_rejects_unroutable_tool_calls_as_invalid_params(monkeypatch):
+    out = _run_stdio(monkeypatch, [
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "pqc_no_such_tool", "arguments": {}}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": None},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call"},
+        {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"arguments": {}}},
+        {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "pqc_generate_keypair", "arguments": None}},
+        {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "pqc_generate_keypair", "arguments": [1]}},
+        {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "pqc_encapsulate", "arguments": {}}},
+        {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": ["pqc_encapsulate"]}},
+        {"jsonrpc": "2.0", "id": 9, "method": "initialize", "params": ["2024-11-05"]},
+    ])
+    assert [msg["id"] for msg in out] == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    for msg in out:
+        assert msg["error"]["code"] == -32602
+        assert "NoneType" not in msg["error"]["message"]
+    assert "pqc_no_such_tool" in out[0]["error"]["message"]
+    assert "peer_kem_pk_hex" in out[6]["error"]["message"]
+
+
+def test_mcp_stdio_keeps_server_error_code_for_failing_tools(monkeypatch):
+    out = _run_stdio(monkeypatch, [
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "pqc_encapsulate", "arguments": {"peer_kem_pk_hex": "00" * 4},
+        }},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "pqc_generate_keypair"}},
+    ])
+    assert out[0]["error"]["code"] == -32000
+    assert "result" in out[1]
