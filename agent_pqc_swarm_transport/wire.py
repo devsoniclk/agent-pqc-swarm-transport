@@ -404,8 +404,10 @@ class WireTransportEngine:
         if packet.header.session_id != session.session_id:
             raise ValueError(f"Packet session mismatch: {packet.header.session_id} != {session.session_id}")
 
-        # Derive message key with anti-replay check
-        msg_key = ratchet.step_recv_key(packet.header.sequence_number)
+        # Derive message key with anti-replay check. Nothing is committed until
+        # the packet has authenticated.
+        seq = packet.header.sequence_number
+        msg_key = ratchet.peek_recv_key(seq)
         ad = packet.header.to_associated_data()
 
         # Optional signature verification
@@ -426,5 +428,6 @@ class WireTransportEngine:
         except Exception as e:
             raise ValueError(f"AEAD authentication decryption failed: {e}")
 
+        ratchet.commit_recv_key(seq)
         session.packets_received += 1
         return plaintext

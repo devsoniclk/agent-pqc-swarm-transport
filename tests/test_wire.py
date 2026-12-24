@@ -125,3 +125,45 @@ def test_hybrid_wire_handshake_end_to_end():
 
     assert client_session.shared_master_secret_hex == server_session.shared_master_secret_hex
     assert client_session.state.value == "established"
+
+
+def _established_pair():
+    dsa_engine = MLDSAEngine(SecurityLevel.LEVEL_3)
+    server_dsa_kp = dsa_engine.generate_keypair("did:pqc:server")
+    client_dsa_kp = dsa_engine.generate_keypair("did:pqc:client")
+
+    initiator = HandshakeInitiator("did:pqc:client", security_level=SecurityLevel.LEVEL_3)
+    responder = HandshakeResponder("did:pqc:server", server_dsa_kp)
+
+    hello = initiator.create_client_hello()
+    server_hello, _ = responder.process_client_hello(hello, selected_level=SecurityLevel.LEVEL_3)
+    conf, client_session, client_ratchet = initiator.process_server_hello(
+        server_hello, server_dsa_kp.public_key_bytes(), client_dsa_kp=client_dsa_kp
+    )
+    server_session, server_ratchet = responder.complete_handshake(conf, client_dsa_kp.public_key_bytes())
+    return client_dsa_kp, client_session, client_ratchet, server_session, server_ratchet
+
+
+def test_forged_packet_does_not_block_genuine_packet():
+    _, client_session, client_ratchet, server_session, server_ratchet = _established_pair()
+    packet = WireTransportEngine.wrap_packet(client_session, client_ratchet, b"genuine")
+
+    forged = packet.model_copy(update={"tag_hex": "00" * 16})
+    with pytest.raises(ValueError, match="AEAD authentication decryption failed"):
+        WireTransportEngine.unwrap_packet(server_session, server_ratchet, forged)
+
+    assert WireTransportEngine.unwrap_packet(server_session, server_ratchet, packet) == b"genuine"
+    with pytest.raises(ValueError, match="Replay attack detected"):
+        WireTransportEngine.unwrap_packet(server_session, server_ratchet, packet)
+
+
+def test_forged_far_future_sequence_does_not_expire_window():
+    _, client_session, client_ratchet, server_session, server_ratchet = _established_pair()
+    packet = WireTransportEngine.wrap_packet(client_session, client_ratchet, b"genuine")
+
+    forged_header = packet.header.model_copy(update={"sequence_number": 2**62})
+    forged = packet.model_copy(update={"header": forged_header})
+    with pytest.raises(ValueError):
+        WireTransportEngine.unwrap_packet(server_session, server_ratchet, forged)
+
+    assert WireTransportEngine.unwrap_packet(server_session, server_ratchet, packet) == b"genuine"
