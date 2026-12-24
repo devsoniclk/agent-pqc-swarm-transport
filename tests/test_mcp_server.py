@@ -154,3 +154,18 @@ def test_mcp_stdio_answers_initialize_and_skips_notifications(monkeypatch):
     assert init["serverInfo"]["name"] == "agent-pqc-swarm-transport"
     assert out[1]["result"] == {}
     assert len(out[2]["result"]["tools"]) == 8
+
+
+def test_mcp_stdio_tool_error_keeps_request_id(monkeypatch):
+    out = _run_stdio(monkeypatch, [
+        {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {
+            "name": "pqc_encapsulate",
+            "arguments": {"peer_kem_pk_hex": "not-hex"},
+        }},
+        {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {
+            "name": "pqc_no_such_tool",
+            "arguments": {},
+        }},
+    ])
+    assert [msg["id"] for msg in out] == [7, 8]
+    assert all("error" in msg for msg in out)
