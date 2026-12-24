@@ -194,3 +194,24 @@ def test_mcp_capability_token_uses_issuer_security_level(level):
     assert PQCIdentityEngine.verify_capability_token(
         token, bytes.fromhex(kp["public_key_hex"]), required_capability="write"
     )
+
+
+def test_mcp_stdio_uses_standard_codes_for_malformed_input(monkeypatch):
+    import io
+    lines = "\n".join([
+        "{not json",
+        "[1, 2]",
+        json.dumps({"jsonrpc": "2.0", "id": 4}),
+        json.dumps({"jsonrpc": "2.0", "id": 5, "method": "ping"}),
+    ]) + "\n"
+    output_stream = io.StringIO()
+    monkeypatch.setattr("sys.stdin", io.StringIO(lines))
+    monkeypatch.setattr("sys.stdout", output_stream)
+    FastMCPServer().run_stdio()
+    out = [json.loads(line) for line in output_stream.getvalue().splitlines() if line.strip()]
+
+    assert [msg.get("id") for msg in out] == [None, None, 4, 5]
+    assert out[0]["error"]["code"] == -32700  # Parse error
+    assert out[1]["error"]["code"] == -32600  # Invalid Request
+    assert out[2]["error"]["code"] == -32600  # Invalid Request: no method
+    assert out[3]["result"] == {}

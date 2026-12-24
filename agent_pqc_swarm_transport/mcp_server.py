@@ -253,13 +253,24 @@ class FastMCPServer:
             # client can match them; it stays None only if the line did not parse.
             req_id = None
             try:
-                req = json.loads(line)
+                try:
+                    req = json.loads(line)
+                except ValueError as e:
+                    self._write_error(None, -32700, f"Parse error: {e}")
+                    continue
+                if not isinstance(req, dict):
+                    self._write_error(None, -32600, "Invalid Request: expected a JSON object")
+                    continue
                 method = req.get("method")
                 req_id = req.get("id")
 
                 # JSON-RPC notifications carry no id and must not be answered,
                 # e.g. the "notifications/initialized" an MCP client sends.
                 if "id" not in req:
+                    continue
+
+                if not isinstance(method, str):
+                    self._write_error(req_id, -32600, "Invalid Request: method must be a string")
                     continue
 
                 if method == "initialize":
@@ -295,9 +306,13 @@ class FastMCPServer:
                 sys.stdout.write(json.dumps(res) + "\n")
                 sys.stdout.flush()
             except Exception as e:
-                err_res = {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": str(e)}}
-                sys.stdout.write(json.dumps(err_res) + "\n")
-                sys.stdout.flush()
+                self._write_error(req_id, -32000, str(e))
+
+    @staticmethod
+    def _write_error(req_id: Any, code: int, message: str) -> None:
+        err_res = {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+        sys.stdout.write(json.dumps(err_res) + "\n")
+        sys.stdout.flush()
 
 
 def run_mcp_server() -> None:
