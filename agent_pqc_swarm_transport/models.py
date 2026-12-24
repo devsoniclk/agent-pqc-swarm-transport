@@ -5,6 +5,7 @@ Data models and typed schemas for Post-Quantum Swarm Transport.
 from __future__ import annotations
 
 import enum
+import json
 import time
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field
@@ -198,6 +199,16 @@ class PQCCapabilityToken(BaseModel):
 
     def canonical_bytes(self) -> bytes:
         """Deterministic canonical bytes representation for signature verification."""
-        sorted_caps = ",".join(sorted(self.capabilities))
-        payload = f"{self.token_id}|{self.issuer_did}|{self.subject_did}|{sorted_caps}|{self.max_spend_usd:.4f}|{self.expires_at:.4f}|{self.issued_at:.4f}"
-        return payload.encode("utf-8")
+        # A JSON array keeps every field and every capability apart, so no
+        # separator inside a value (such as "," or "|") can move text from one
+        # field to another without changing the signed bytes.
+        payload = [
+            self.token_id,
+            self.issuer_did,
+            self.subject_did,
+            sorted(self.capabilities),
+            f"{self.max_spend_usd:.4f}",
+            f"{self.expires_at:.4f}",
+            f"{self.issued_at:.4f}",
+        ]
+        return json.dumps(payload, separators=(",", ":")).encode("utf-8")
