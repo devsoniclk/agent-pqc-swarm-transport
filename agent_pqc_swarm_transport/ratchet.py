@@ -6,7 +6,6 @@ Harvest-Now-Decrypt-Later quantum adversaries.
 
 from __future__ import annotations
 
-import os
 from typing import Tuple, Optional
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives import hashes
@@ -166,7 +165,7 @@ class PQCRatchetSession:
         """
         hkdf = HKDF(
             algorithm=hashes.SHA256(),
-            length=64,
+            length=96,
             salt=self.root_key,
             info=f"kem-ratchet-epoch-{self.ratchet_epoch + 1}".encode("utf-8"),
         )
@@ -174,13 +173,14 @@ class PQCRatchetSession:
         self.root_key = derived[:32]
         self.ratchet_epoch += 1
 
-        # Re-derive chain keys
+        # Re-derive chain keys. Both peers must reach the same keys, so they
+        # come entirely from the KDF output.
         if self.is_initiator:
-            self.send_chain_key = derived[32:48] + os.urandom(16)
-            self.recv_chain_key = derived[48:] + os.urandom(16)
+            self.send_chain_key = derived[32:64]
+            self.recv_chain_key = derived[64:96]
         else:
-            self.send_chain_key = derived[48:] + os.urandom(16)
-            self.recv_chain_key = derived[32:48] + os.urandom(16)
+            self.send_chain_key = derived[64:96]
+            self.recv_chain_key = derived[32:64]
 
         # Reset replay window for new epoch
         self.replay_window = SlidingReplayWindow(window_size=64)
