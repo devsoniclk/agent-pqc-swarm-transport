@@ -395,31 +395,38 @@ class WireTransportEngine:
         Encrypt and authenticate payload into an EncryptedWirePacket.
         Binds session header as AEAD Associated Data (AD).
         """
-        msg_key, seq = ratchet.step_send_key()
-
+        # A packet that is never sent must not use up a sequence number: the
+        # peer would have to skip it, and enough gaps exceed its MAX_SKIP.
+        # Validate the header first and undo the send step if a later stage fails.
         header = WirePacketHeader(
             version=1,
             flags=flags,
             session_id=session.session_id,
-            sequence_number=seq,
+            sequence_number=ratchet.send_seq,
             ratchet_epoch=ratchet.ratchet_epoch,
             sender_did=session.local_did,
             recipient_did=session.peer_did,
         )
-
         ad = header.to_associated_data()
-        iv = os.urandom(12)  # 96-bit nonce
 
-        aesgcm = AESGCM(msg_key)
-        # AESGCM.encrypt appends 16-byte tag to ciphertext
-        encrypted_raw = aesgcm.encrypt(iv, payload, ad)
-        ciphertext = encrypted_raw[:-16]
-        tag = encrypted_raw[-16:]
+        saved_send_state = (ratchet.send_chain_key, ratchet.send_seq)
+        msg_key, seq = ratchet.step_send_key()
+        try:
+            iv = os.urandom(12)  # 96-bit nonce
 
-        sig = None
-        if signing_kp:
-            ml_dsa = MLDSAEngine(session.security_level)
-            sig = ml_dsa.sign(ad + ciphertext + tag, signing_kp.private_key_bytes(), session.local_did)
+            aesgcm = AESGCM(msg_key)
+            # AESGCM.encrypt appends 16-byte tag to ciphertext
+            encrypted_raw = aesgcm.encrypt(iv, payload, ad)
+            ciphertext = encrypted_raw[:-16]
+            tag = encrypted_raw[-16:]
+
+            sig = None
+            if signing_kp:
+                ml_dsa = MLDSAEngine(session.security_level)
+                sig = ml_dsa.sign(ad + ciphertext + tag, signing_kp.private_key_bytes(), session.local_did)
+        except BaseException:
+            ratchet.send_chain_key, ratchet.send_seq = saved_send_state
+            raise
 
         session.send_sequence = seq + 1
         session.packets_sent += 1

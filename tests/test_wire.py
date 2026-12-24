@@ -440,3 +440,29 @@ def test_malformed_client_hello_leaves_responder_ready_for_the_real_one():
     server_session, _ = responder.complete_handshake(conf, client_dsa_kp.public_key_bytes())
     assert server_session.session_id == hello.session_id
     assert server_session.shared_master_secret_hex == client_session.shared_master_secret_hex
+
+
+@pytest.mark.parametrize("failure", ["oversized_did", "flags", "signing_key"])
+def test_failed_wrap_packet_does_not_use_up_a_sequence_number(failure):
+    client_dsa_kp, client_session, client_ratchet, server_session, server_ratchet = _established_pair()
+    kwargs = {}
+    if failure == "oversized_did":
+        good_did = client_session.local_did
+        client_session.local_did = "did:pqc:" + "x" * 0x10000
+    elif failure == "flags":
+        kwargs["flags"] = 0x100
+    else:
+        kwargs["signing_kp"] = client_dsa_kp.model_copy(update={"private_key_hex": "00" * 16})
+
+    with pytest.raises(ValueError):
+        WireTransportEngine.wrap_packet(client_session, client_ratchet, b"lost", **kwargs)
+    if failure == "oversized_did":
+        client_session.local_did = good_did
+
+    assert client_ratchet.send_seq == 0
+    assert client_session.send_sequence == 0
+    assert client_session.packets_sent == 0
+    packet = WireTransportEngine.wrap_packet(client_session, client_ratchet, b"first")
+    assert packet.header.sequence_number == 0
+    assert WireTransportEngine.unwrap_packet(server_session, server_ratchet, packet) == b"first"
+    assert server_ratchet.skipped_recv_keys == {}
