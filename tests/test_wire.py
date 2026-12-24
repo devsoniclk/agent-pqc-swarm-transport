@@ -167,3 +167,12 @@ def test_forged_far_future_sequence_does_not_expire_window():
         WireTransportEngine.unwrap_packet(server_session, server_ratchet, forged)
 
     assert WireTransportEngine.unwrap_packet(server_session, server_ratchet, packet) == b"genuine"
+
+
+def test_reordered_packets_decrypt():
+    _, client_session, client_ratchet, server_session, server_ratchet = _established_pair()
+    first = WireTransportEngine.wrap_packet(client_session, client_ratchet, b"first")
+    second = WireTransportEngine.wrap_packet(client_session, client_ratchet, b"second")
+
+    assert WireTransportEngine.unwrap_packet(server_session, server_ratchet, second) == b"second"
+    assert WireTransportEngine.unwrap_packet(server_session, server_ratchet, first) == b"first"
