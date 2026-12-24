@@ -296,6 +296,32 @@ def test_client_without_signing_key_gets_a_clear_error():
     assert initiator.state.value == "client_hello_sent"
 
 
+def test_client_signing_failure_leaves_initiator_ready_for_the_same_server_hello():
+    dsa_engine = MLDSAEngine(SecurityLevel.LEVEL_3)
+    server_dsa_kp = dsa_engine.generate_keypair("did:pqc:server")
+    client_dsa_kp = dsa_engine.generate_keypair("did:pqc:client")
+    # A key of another parameter set: signing the confirmation fails late,
+    # after the ServerHello signature has already been checked.
+    wrong_kp = MLDSAEngine(SecurityLevel.LEVEL_1).generate_keypair("did:pqc:client")
+
+    initiator = HandshakeInitiator("did:pqc:client", security_level=SecurityLevel.LEVEL_3)
+    responder = HandshakeResponder("did:pqc:server", server_dsa_kp)
+    hello = initiator.create_client_hello()
+    server_hello, _ = responder.process_client_hello(hello, selected_level=SecurityLevel.LEVEL_3)
+
+    with pytest.raises(ValueError, match="secret key length"):
+        initiator.process_server_hello(server_hello, server_dsa_kp.public_key_bytes(), client_dsa_kp=wrong_kp)
+    assert initiator.state.value == "client_hello_sent"
+    assert len(initiator.transcript_parts) == 1
+    assert initiator.shared_master_secret is None
+
+    conf, client_session, _ = initiator.process_server_hello(
+        server_hello, server_dsa_kp.public_key_bytes(), client_dsa_kp=client_dsa_kp
+    )
+    server_session, _ = responder.complete_handshake(conf, client_dsa_kp.public_key_bytes())
+    assert server_session.shared_master_secret_hex == client_session.shared_master_secret_hex
+
+
 def test_server_refuses_hybrid_client_hello_without_x25519_key():
     server_dsa_kp = MLDSAEngine(SecurityLevel.HYBRID).generate_keypair("did:pqc:server")
     initiator = HandshakeInitiator("did:pqc:client", security_level=SecurityLevel.HYBRID)

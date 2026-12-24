@@ -140,12 +140,15 @@ class HandshakeInitiator:
             self.state = HandshakeState.REJECTED
             raise ValueError("Cryptographic wire attestation failed: Invalid ServerHello signature")
 
-        # 2. Decapsulate shared master secret
+        # 2. Decapsulate shared master secret. Work on locals and commit them
+        # only once the confirmation is ready, so a failure below (such as a
+        # client key of the wrong parameter set) leaves the transcript as it
+        # was and the same ServerHello can still be processed.
         ct_bytes = server_hello.server_kem_ciphertext.ciphertext_bytes()
         if self.security_level == SecurityLevel.HYBRID:
             peer_classical_pub = bytes.fromhex(server_hello.server_classical_pk_hex)
             h_trans = _hash_transcript([self.transcript_parts[0]])
-            self.shared_master_secret = self.hybrid_kem.decapsulate(
+            shared_master_secret = self.hybrid_kem.decapsulate(
                 ct_bytes,
                 self.pqc_kem_kp.private_key_bytes(),
                 self.classical_priv,
@@ -153,16 +156,16 @@ class HandshakeInitiator:
                 salt=h_trans,
             )
         else:
-            self.shared_master_secret = self.ml_kem.decapsulate(
+            shared_master_secret = self.ml_kem.decapsulate(
                 ct_bytes,
                 self.pqc_kem_kp.private_key_bytes(),
             )
 
-        self.transcript_parts.append(server_hello.model_dump_json().encode("utf-8"))
+        transcript_parts = self.transcript_parts + [server_hello.model_dump_json().encode("utf-8")]
 
         # 3. Compute mutual Key Confirmation MAC
-        h_final = _hash_transcript(self.transcript_parts)
-        mac_key = hashlib.sha256(self.shared_master_secret + b"confirmation-mac").digest()
+        h_final = _hash_transcript(transcript_parts)
+        mac_key = hashlib.sha256(shared_master_secret + b"confirmation-mac").digest()
         transcript_mac = hashlib.sha256(mac_key + h_final).digest()
 
         # 4. Sign confirmation
@@ -189,7 +192,9 @@ class HandshakeInitiator:
         )
 
         # 5. Initialize Ratchet and Session
-        ratchet = PQCRatchetSession(root_key=self.shared_master_secret, is_initiator=True)
+        ratchet = PQCRatchetSession(root_key=shared_master_secret, is_initiator=True)
+        self.shared_master_secret = shared_master_secret
+        self.transcript_parts = transcript_parts
         self.state = HandshakeState.ESTABLISHED
 
         session = TransportSession(
