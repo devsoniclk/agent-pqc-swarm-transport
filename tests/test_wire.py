@@ -279,3 +279,18 @@ def test_packet_header_rejects_values_wider_than_their_wire_field(field, value):
 
     with pytest.raises(ValidationError):
         EncryptedWirePacket.model_validate_json(packet_json)
+
+
+def test_client_without_signing_key_gets_a_clear_error():
+    dsa_engine = MLDSAEngine(SecurityLevel.LEVEL_1)
+    server_dsa_kp = dsa_engine.generate_keypair("did:pqc:server")
+
+    initiator = HandshakeInitiator("did:pqc:client", security_level=SecurityLevel.LEVEL_1)
+    responder = HandshakeResponder("did:pqc:server", server_dsa_kp)
+    hello = initiator.create_client_hello()
+    server_hello, _ = responder.process_client_hello(hello, selected_level=SecurityLevel.LEVEL_1)
+
+    with pytest.raises(ValueError, match="client_dsa_kp"):
+        initiator.process_server_hello(server_hello, server_dsa_kp.public_key_bytes())
+    # Nothing was consumed, so the client can still finish with its key.
+    assert initiator.state.value == "client_hello_sent"
