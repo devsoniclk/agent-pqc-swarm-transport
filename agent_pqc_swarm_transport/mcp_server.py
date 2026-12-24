@@ -15,7 +15,7 @@ from agent_pqc_swarm_transport.models import (
     PQCCapabilityToken,
 )
 from agent_pqc_swarm_transport.kem import MLKEMEngine
-from agent_pqc_swarm_transport.dsa import MLDSAEngine
+from agent_pqc_swarm_transport.dsa import DSA_PARAMS_MAP, MLDSAEngine
 from agent_pqc_swarm_transport.wire import WireTransportEngine, TransportSession, HandshakeState
 from agent_pqc_swarm_transport.ratchet import PQCRatchetSession
 from agent_pqc_swarm_transport.identity import PQCIdentityEngine
@@ -121,6 +121,7 @@ TOOLS_REGISTRY: Dict[str, Dict[str, Any]] = {
                 "capabilities_csv": {"type": "string"},
                 "max_spend_usd": {"type": "number", "default": 0.0},
                 "validity_seconds": {"type": "number", "default": 3600.0},
+                "security_level": {"type": "string", "default": "level_3"},
             },
             "required": ["issuer_sk_hex", "issuer_did", "subject_did", "capabilities_csv"],
         },
@@ -223,9 +224,11 @@ class FastMCPServer:
         elif tool_name == "pqc_issue_capability_token":
             caps = [c.strip() for c in args["capabilities_csv"].split(",") if c.strip()]
             from agent_pqc_swarm_transport.models import PQCDSAKeyPair
+            # Sign with the parameter set of the issuer's key, not always ML-DSA-65.
+            params = DSA_PARAMS_MAP[level]
             kp = PQCDSAKeyPair(
-                algorithm="ML-DSA-65",
-                security_level=SecurityLevel.LEVEL_3,
+                algorithm=params.name,
+                security_level=params.level,
                 public_key_hex="00",
                 private_key_hex=args["issuer_sk_hex"],
                 signer_did=args["issuer_did"],
