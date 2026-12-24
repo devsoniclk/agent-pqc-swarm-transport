@@ -94,6 +94,10 @@ class HandshakeInitiator:
         """
         if self.state != HandshakeState.CLIENT_HELLO_SENT:
             raise ValueError(f"Invalid state for processing ServerHello: {self.state}")
+        if client_dsa_kp is None:
+            # The confirmation must be signed with the client's long term key;
+            # there is nothing meaningful to sign with otherwise.
+            raise ValueError("client_dsa_kp is required to sign the HandshakeConfirmation")
         if server_hello.session_id != self.session_id:
             raise ValueError("Session ID mismatch in ServerHello")
         if server_hello.selected_security_level != self.security_level:
@@ -154,7 +158,7 @@ class HandshakeInitiator:
         transcript_mac = hashlib.sha256(mac_key + h_final).digest()
 
         # 4. Sign confirmation
-        if self.security_level == SecurityLevel.HYBRID and client_classical_dsa_priv and client_dsa_kp:
+        if self.security_level == SecurityLevel.HYBRID and client_classical_dsa_priv:
             hybrid_dsa = HybridDSAEngine()
             client_sig = hybrid_dsa.sign(
                 h_final,
@@ -166,7 +170,7 @@ class HandshakeInitiator:
             ml_dsa = MLDSAEngine(self.security_level)
             client_sig = ml_dsa.sign(
                 h_final,
-                client_dsa_kp.private_key_bytes() if client_dsa_kp else os.urandom(100),
+                client_dsa_kp.private_key_bytes(),
                 self.client_did,
             )
 
