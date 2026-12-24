@@ -449,8 +449,11 @@ class WireTransportEngine:
         msg_key = ratchet.peek_recv_key(seq)
         ad = packet.header.to_associated_data()
 
-        # Optional signature verification
-        if packet.signature and peer_dsa_pk_bytes:
+        # Signature verification. A caller that passes the peer's key requires a
+        # signature, so a packet stripped of its signature must not pass.
+        if peer_dsa_pk_bytes is not None:
+            if packet.signature is None:
+                raise ValueError("Wire packet signature is missing")
             ml_dsa = MLDSAEngine(session.security_level)
             valid = ml_dsa.verify(
                 ad + packet.ciphertext_bytes() + packet.tag_bytes(),

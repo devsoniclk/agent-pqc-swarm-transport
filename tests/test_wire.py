@@ -360,3 +360,24 @@ def test_handshake_parties_refuse_a_second_hello():
     # The handshake already in progress is untouched.
     assert responder.client_did == "did:pqc:client"
     assert len(responder.transcript_parts) == 2
+
+
+def test_signed_packet_roundtrip_and_stripped_signature_is_rejected():
+    client_dsa_kp, client_session, client_ratchet, server_session, server_ratchet = _established_pair()
+    peer_pk = client_dsa_kp.public_key_bytes()
+
+    signed = WireTransportEngine.wrap_packet(client_session, client_ratchet, b"one", signing_kp=client_dsa_kp)
+    assert signed.signature is not None
+    assert WireTransportEngine.unwrap_packet(
+        server_session, server_ratchet, signed, peer_dsa_pk_bytes=peer_pk
+    ) == b"one"
+
+    # A receiver that asks for signatures must not accept the same packet
+    # with its signature removed.
+    second = WireTransportEngine.wrap_packet(client_session, client_ratchet, b"two", signing_kp=client_dsa_kp)
+    stripped = second.model_copy(update={"signature": None})
+    with pytest.raises(ValueError, match="signature"):
+        WireTransportEngine.unwrap_packet(server_session, server_ratchet, stripped, peer_dsa_pk_bytes=peer_pk)
+    assert WireTransportEngine.unwrap_packet(
+        server_session, server_ratchet, second, peer_dsa_pk_bytes=peer_pk
+    ) == b"two"
