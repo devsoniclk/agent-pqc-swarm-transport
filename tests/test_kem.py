@@ -75,3 +75,15 @@ def test_hybrid_kem_roundtrip():
         ephemeral_pub,
     )
     assert sender_secret == receiver_secret
+
+
+@pytest.mark.parametrize("change", ["empty", "short", "long"])
+def test_ml_kem_decapsulate_rejects_ciphertext_of_wrong_length(change):
+    engine = MLKEMEngine(SecurityLevel.LEVEL_1)
+    kp = engine.generate_keypair()
+    ct, _ = engine.encapsulate(kp.public_key_bytes())
+    ct_raw = ct.ciphertext_bytes()
+    bad = {"empty": b"", "short": ct_raw[:-1], "long": ct_raw + b"\x00"}[change]
+
+    with pytest.raises(ValueError, match="Invalid ciphertext length"):
+        engine.decapsulate(bad, kp.private_key_bytes())

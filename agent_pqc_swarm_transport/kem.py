@@ -219,6 +219,11 @@ class MLKEMEngine:
 
         if len(secret_key_bytes) != expected_sk_len:
             raise ValueError(f"Invalid secret key length {len(secret_key_bytes)}, expected {expected_sk_len}")
+        # FIPS 203 checks the ciphertext size before decapsulating. Implicit
+        # rejection covers well formed ciphertexts, not ones of another size.
+        expected_ct_len = (k + 1) * poly_bytes_len
+        if len(ciphertext_bytes) != expected_ct_len:
+            raise ValueError(f"Invalid ciphertext length {len(ciphertext_bytes)}, expected {expected_ct_len}")
 
         # Deserialize secret key
         s_vec = []
