@@ -241,3 +241,41 @@ def test_client_refuses_server_hello_with_unoffered_security_level():
             downgraded, server_dsa_kp.public_key_bytes(), client_dsa_kp=client_dsa_kp
         )
     assert initiator.state.value == "rejected"
+
+
+def test_flags_outside_one_byte_do_not_authenticate_as_low_byte():
+    _, client_session, client_ratchet, server_session, server_ratchet = _established_pair()
+    packet = WireTransportEngine.wrap_packet(client_session, client_ratchet, b"genuine", flags=0x01)
+
+    forged_header = packet.header.model_copy(update={"flags": 0x101})
+    forged = packet.model_copy(update={"header": forged_header})
+    with pytest.raises(ValueError):
+        WireTransportEngine.unwrap_packet(server_session, server_ratchet, forged)
+
+    assert WireTransportEngine.unwrap_packet(server_session, server_ratchet, packet) == b"genuine"
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [("version", 256), ("flags", 0x101), ("sequence_number", 2**64), ("ratchet_epoch", 2**32)],
+)
+def test_packet_header_rejects_values_wider_than_their_wire_field(field, value):
+    from pydantic import ValidationError
+
+    from agent_pqc_swarm_transport.models import EncryptedWirePacket, WirePacketHeader
+
+    fields = {
+        "session_id": "00" * 16,
+        "sequence_number": 0,
+        "sender_did": "did:pqc:a",
+        "recipient_did": "did:pqc:b",
+        field: value,
+    }
+    with pytest.raises(ValidationError):
+        WirePacketHeader(**fields)
+
+    header_json = WirePacketHeader.model_construct(**fields).model_dump_json()
+    packet_json = f'{{"header": {header_json}, "iv_hex": "", "ciphertext_hex": "", "tag_hex": ""}}'
+
+    with pytest.raises(ValidationError):
+        EncryptedWirePacket.model_validate_json(packet_json)

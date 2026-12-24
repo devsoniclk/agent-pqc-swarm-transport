@@ -90,11 +90,17 @@ class WireSignature(BaseModel):
 
 class WirePacketHeader(BaseModel):
     """Authenticated header associated data (AD) bound to every encrypted wire packet."""
-    version: int = Field(default=1, description="Protocol wire format version")
-    flags: int = Field(default=0, description="Bitmask flags (e.g. 0x01: Ratchet Step, 0x02: Attestation)")
+    # Each bound matches the width the field has in to_associated_data(), so no
+    # two distinct headers can produce the same associated data.
+    version: int = Field(default=1, ge=0, le=0xFF, description="Protocol wire format version")
+    flags: int = Field(
+        default=0, ge=0, le=0xFF, description="Bitmask flags (e.g. 0x01: Ratchet Step, 0x02: Attestation)"
+    )
     session_id: str = Field(..., description="Unique 128-bit hex session identifier")
-    sequence_number: int = Field(..., ge=0, description="Strictly monotonically increasing packet counter")
-    ratchet_epoch: int = Field(default=0, ge=0, description="Current KEM/symmetric ratchet epoch")
+    sequence_number: int = Field(
+        ..., ge=0, le=2**64 - 1, description="Strictly monotonically increasing packet counter"
+    )
+    ratchet_epoch: int = Field(default=0, ge=0, le=2**32 - 1, description="Current KEM/symmetric ratchet epoch")
     sender_did: str = Field(..., description="Sender agent DID")
     recipient_did: str = Field(..., description="Recipient agent DID")
     timestamp: float = Field(default_factory=time.time)
@@ -105,9 +111,19 @@ class WirePacketHeader(BaseModel):
         sid_bytes = self.session_id.encode("utf-8")
         s_bytes = self.sender_did.encode("utf-8")
         r_bytes = self.recipient_did.encode("utf-8")
+        # Fields can be changed after validation, so check the widths here too
+        # rather than truncate a value into one that authenticates differently.
+        for name, value, limit in (
+            ("version", self.version, 0xFF),
+            ("flags", self.flags, 0xFF),
+            ("sequence_number", self.sequence_number, 2**64 - 1),
+            ("ratchet_epoch", self.ratchet_epoch, 2**32 - 1),
+        ):
+            if not 0 <= value <= limit:
+                raise ValueError(f"Packet header {name} {value} does not fit its wire field")
         raw = bytearray()
-        raw.append(self.version & 0xFF)
-        raw.append(self.flags & 0xFF)
+        raw.append(self.version)
+        raw.append(self.flags)
         raw.extend(self.sequence_number.to_bytes(8, byteorder="big"))
         raw.extend(self.ratchet_epoch.to_bytes(4, byteorder="big"))
         raw.extend(len(sid_bytes).to_bytes(2, byteorder="big") + sid_bytes)
