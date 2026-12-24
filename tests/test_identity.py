@@ -126,3 +126,38 @@ def test_capability_token_fields_cannot_shift_across_separators():
         update={"subject_did": "did:pqc:agent-worker", "capabilities": ["admin|read"]}
     )
     assert PQCIdentityEngine.verify_capability_token(shifted, issuer_kp.public_key_bytes()) is False
+
+
+@pytest.mark.parametrize("field", ["validity_seconds", "max_spend_usd"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_capability_token_refuses_non_finite_numbers(field, value):
+    issuer_kp = MLDSAEngine(SecurityLevel.LEVEL_1).generate_keypair("did:pqc:agent-issuer")
+    with pytest.raises(ValueError):
+        PQCIdentityEngine.issue_capability_token(
+            issuer_dsa_kp=issuer_kp,
+            subject_did="did:pqc:agent-worker",
+            capabilities=["read_telemetry"],
+            **{field: value},
+        )
+
+
+def test_capability_token_signed_with_nan_expiry_does_not_verify():
+    from agent_pqc_swarm_transport.models import PQCCapabilityToken, WireSignature
+
+    dsa = MLDSAEngine(SecurityLevel.LEVEL_1)
+    issuer_kp = dsa.generate_keypair("did:pqc:agent-issuer")
+    # Built without validation, as a token from an older issuer could be.
+    token = PQCCapabilityToken.model_construct(
+        token_id="cap-nan",
+        issuer_did=issuer_kp.signer_did,
+        subject_did="did:pqc:agent-worker",
+        capabilities=["read_telemetry"],
+        max_spend_usd=0.0,
+        expires_at=float("nan"),
+        issued_at=time.time(),
+        signature=WireSignature(algorithm=issuer_kp.algorithm, pqc_signature_hex="", signer_did=issuer_kp.signer_did),
+    )
+    token.signature = dsa.sign(token.canonical_bytes(), issuer_kp.private_key_bytes(), issuer_kp.signer_did)
+
+    # The signature is good, but a NaN expiry must not mean "never expires".
+    assert PQCIdentityEngine.verify_capability_token(token, issuer_kp.public_key_bytes()) is False

@@ -5,6 +5,7 @@ W3C Post-Quantum Decentralized Identifiers (did:pqc) and Capability Delegation T
 from __future__ import annotations
 
 import os
+import math
 import time
 import hashlib
 from typing import List, Optional
@@ -89,7 +90,9 @@ class PQCIdentityEngine:
         Verify capability token signature, expiration, and capability authorization.
         """
         now = time.time()
-        if now > token.expires_at:
+        # Written so that a NaN expiry, which compares false with everything,
+        # counts as expired rather than as never expiring.
+        if not math.isfinite(token.expires_at) or not now <= token.expires_at:
             return False  # Expired
 
         if required_capability and required_capability not in token.capabilities:
