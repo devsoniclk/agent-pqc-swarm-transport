@@ -249,14 +249,17 @@ class PQCCapabilityToken(BaseModel):
         """Deterministic canonical bytes representation for signature verification."""
         # A JSON array keeps every field and every capability apart, so no
         # separator inside a value (such as "," or "|") can move text from one
-        # field to another without changing the signed bytes.
+        # field to another without changing the signed bytes. Numbers use the
+        # shortest repr that round trips, so the signature covers the exact
+        # value: rounding would let a holder raise a small spend limit or move
+        # the expiry without breaking the signature.
         payload = [
             self.token_id,
             self.issuer_did,
             self.subject_did,
             sorted(self.capabilities),
-            f"{self.max_spend_usd:.4f}",
-            f"{self.expires_at:.4f}",
-            f"{self.issued_at:.4f}",
+            repr(float(self.max_spend_usd)),
+            repr(float(self.expires_at)),
+            repr(float(self.issued_at)),
         ]
         return json.dumps(payload, separators=(",", ":")).encode("utf-8")

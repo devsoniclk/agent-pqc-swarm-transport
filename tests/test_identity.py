@@ -161,3 +161,27 @@ def test_capability_token_signed_with_nan_expiry_does_not_verify():
 
     # The signature is good, but a NaN expiry must not mean "never expires".
     assert PQCIdentityEngine.verify_capability_token(token, issuer_kp.public_key_bytes()) is False
+
+
+def test_capability_token_signs_the_exact_spend_limit_and_expiry():
+    from agent_pqc_swarm_transport.models import PQCCapabilityToken
+
+    issuer_kp = MLDSAEngine(SecurityLevel.LEVEL_1).generate_keypair("did:pqc:agent-issuer")
+    token = PQCIdentityEngine.issue_capability_token(
+        issuer_dsa_kp=issuer_kp,
+        subject_did="did:pqc:agent-worker",
+        capabilities=["pay_per_call"],
+        max_spend_usd=0.00001,
+    )
+    pk = issuer_kp.public_key_bytes()
+    assert PQCIdentityEngine.verify_capability_token(token, pk) is True
+    # The token still verifies after a JSON round trip.
+    restored = PQCCapabilityToken.model_validate_json(token.model_dump_json())
+    assert PQCIdentityEngine.verify_capability_token(restored, pk) is True
+
+    # Changes smaller than the old four decimal rounding must break the signature.
+    raised = token.model_copy(update={"max_spend_usd": 0.0000499})
+    assert PQCIdentityEngine.verify_capability_token(raised, pk) is False
+    extended = token.model_copy(update={"expires_at": token.expires_at + 0.00004})
+    assert extended.expires_at != token.expires_at
+    assert PQCIdentityEngine.verify_capability_token(extended, pk) is False
