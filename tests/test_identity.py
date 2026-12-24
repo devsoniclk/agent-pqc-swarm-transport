@@ -66,3 +66,37 @@ def test_expired_capability_token():
         issuer_pk_bytes=issuer_kp.public_key_bytes(),
     )
     assert valid is False
+
+
+@pytest.mark.parametrize("level", [
+    SecurityLevel.LEVEL_1,
+    SecurityLevel.LEVEL_3,
+    SecurityLevel.LEVEL_5,
+])
+def test_capability_token_verifies_at_issuer_security_level(level):
+    issuer_kp = MLDSAEngine(level).generate_keypair("did:pqc:agent-issuer")
+    token = PQCIdentityEngine.issue_capability_token(
+        issuer_dsa_kp=issuer_kp,
+        subject_did="did:pqc:agent-worker",
+        capabilities=["read_telemetry"],
+    )
+    assert PQCIdentityEngine.verify_capability_token(
+        token, issuer_kp.public_key_bytes(), "read_telemetry"
+    ) is True
+
+
+def test_capability_token_with_unknown_algorithm_is_rejected():
+    issuer_kp = MLDSAEngine(SecurityLevel.LEVEL_3).generate_keypair("did:pqc:agent-issuer")
+    token = PQCIdentityEngine.issue_capability_token(
+        issuer_dsa_kp=issuer_kp,
+        subject_did="did:pqc:agent-worker",
+        capabilities=["read_telemetry"],
+    )
+    relabelled = token.model_copy(
+        update={"signature": token.signature.model_copy(update={"algorithm": "ML-DSA-44"})}
+    )
+    unknown = token.model_copy(
+        update={"signature": token.signature.model_copy(update={"algorithm": "none"})}
+    )
+    assert PQCIdentityEngine.verify_capability_token(relabelled, issuer_kp.public_key_bytes()) is False
+    assert PQCIdentityEngine.verify_capability_token(unknown, issuer_kp.public_key_bytes()) is False
