@@ -167,6 +167,16 @@ class MLDSAEngine:
         k = self.params.k
         l = self.params.l
 
+        # rho + k_key + tr, then s1 (l polys), s2 (k polys) and t (k polys). A key
+        # of another parameter set would otherwise sign without error, producing
+        # a signature that never verifies.
+        expected_sk_len = 96 + (l + 2 * k) * N * 4
+        if len(secret_key_bytes) != expected_sk_len:
+            raise ValueError(
+                f"Invalid secret key length {len(secret_key_bytes)} for {self.params.name}, "
+                f"expected {expected_sk_len}"
+            )
+
         rho = secret_key_bytes[:32]
         k_key = secret_key_bytes[32:64]
         tr = secret_key_bytes[64:96]

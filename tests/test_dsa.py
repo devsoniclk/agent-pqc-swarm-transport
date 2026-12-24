@@ -152,3 +152,21 @@ def test_ml_dsa_many_messages_verify(level):
         msg = f"message {i}".encode()
         sig = engine.sign(msg, kp.private_key_bytes(), "did:pqc:agent")
         assert engine.verify(msg, sig, kp.public_key_bytes()) is True
+
+
+@pytest.mark.parametrize("key_level, engine_level", [
+    (SecurityLevel.LEVEL_1, SecurityLevel.LEVEL_3),
+    (SecurityLevel.LEVEL_5, SecurityLevel.LEVEL_3),
+    (SecurityLevel.LEVEL_3, SecurityLevel.LEVEL_5),
+])
+def test_ml_dsa_sign_rejects_secret_key_of_another_parameter_set(key_level, engine_level):
+    kp = MLDSAEngine(key_level).generate_keypair("did:pqc:agent")
+    with pytest.raises(ValueError, match="Invalid secret key length"):
+        MLDSAEngine(engine_level).sign(b"payload", kp.private_key_bytes(), "did:pqc:agent")
+
+
+def test_ml_dsa_sign_rejects_truncated_secret_key():
+    engine = MLDSAEngine(SecurityLevel.LEVEL_3)
+    kp = engine.generate_keypair("did:pqc:agent")
+    with pytest.raises(ValueError, match="Invalid secret key length"):
+        engine.sign(b"payload", kp.private_key_bytes()[:-1], "did:pqc:agent")
