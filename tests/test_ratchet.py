@@ -61,3 +61,19 @@ def test_pqc_ratchet_kem_epoch_advancement():
 
     assert session.ratchet_epoch == 1
     assert session.root_key != old_root
+
+
+def test_kem_epoch_advancement_keeps_peers_in_sync():
+    root_key = os.urandom(32)
+    initiator = PQCRatchetSession(root_key=root_key, is_initiator=True)
+    responder = PQCRatchetSession(root_key=root_key, is_initiator=False)
+
+    new_kem_secret = os.urandom(32)
+    initiator.advance_kem_epoch(new_kem_secret)
+    responder.advance_kem_epoch(new_kem_secret)
+
+    assert initiator.root_key == responder.root_key
+    send_key, seq = initiator.step_send_key()
+    assert responder.step_recv_key(seq) == send_key
+    reply_key, reply_seq = responder.step_send_key()
+    assert initiator.step_recv_key(reply_seq) == reply_key
