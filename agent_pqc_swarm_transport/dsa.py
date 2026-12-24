@@ -194,6 +194,15 @@ class MLDSAEngine:
             s2_vec.append(np.frombuffer(s2_raw, dtype=np.int32).astype(np.int64))
             offset += N * 4
 
+        # s1 and s2 hold coefficients in [-eta, eta], stored mod q. With larger
+        # ones c * s1 always exceeds the z bound and the rejection loop below
+        # would never end, so a corrupt key must fail here instead.
+        eta = self.params.eta
+        for poly in s1_vec + s2_vec:
+            in_range = ((poly >= 0) & (poly <= eta)) | ((poly >= DILITHIUM_Q - eta) & (poly < DILITHIUM_Q))
+            if not np.all(in_range):
+                raise ValueError(f"Invalid secret key for {self.params.name}: s1 or s2 coefficient out of range")
+
         a_matrix = self._sample_matrix(rho)
         mu = hashlib.shake_256(tr + message).digest(64)
 

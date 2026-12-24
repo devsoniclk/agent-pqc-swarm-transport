@@ -170,3 +170,22 @@ def test_ml_dsa_sign_rejects_truncated_secret_key():
     kp = engine.generate_keypair("did:pqc:agent")
     with pytest.raises(ValueError, match="Invalid secret key length"):
         engine.sign(b"payload", kp.private_key_bytes()[:-1], "did:pqc:agent")
+
+
+@pytest.mark.parametrize("level", [SecurityLevel.LEVEL_1, SecurityLevel.LEVEL_3])
+@pytest.mark.parametrize("part", ["s1", "s2"])
+def test_ml_dsa_sign_rejects_secret_key_with_out_of_range_coefficients(level, part):
+    engine = MLDSAEngine(level)
+    kp = engine.generate_keypair("did:pqc:signer")
+    sk = bytearray(kp.private_key_bytes())
+    # One coefficient far outside [-eta, eta] is enough to make every
+    # signing attempt fail the z or low bits bound, forever.
+    offset = 96 if part == "s1" else 96 + engine.params.l * 256 * 4
+    sk[offset : offset + 4] = (1 << 22).to_bytes(4, "little")
+
+    with pytest.raises(ValueError, match="out of range"):
+        engine.sign(b"payload", bytes(sk), "did:pqc:signer")
+
+    # The untouched key still signs and verifies.
+    sig = engine.sign(b"payload", kp.private_key_bytes(), "did:pqc:signer")
+    assert engine.verify(b"payload", sig, kp.public_key_bytes())
