@@ -246,6 +246,9 @@ class FastMCPServer:
         for line in sys.stdin:
             if not line.strip():
                 continue
+            # Errors must carry the id of the request that failed, so the
+            # client can match them; it stays None only if the line did not parse.
+            req_id = None
             try:
                 req = json.loads(line)
                 method = req.get("method")
@@ -289,7 +292,7 @@ class FastMCPServer:
                 sys.stdout.write(json.dumps(res) + "\n")
                 sys.stdout.flush()
             except Exception as e:
-                err_res = {"jsonrpc": "2.0", "id": None, "error": {"code": -32000, "message": str(e)}}
+                err_res = {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": str(e)}}
                 sys.stdout.write(json.dumps(err_res) + "\n")
                 sys.stdout.flush()
 
