@@ -74,7 +74,7 @@ def keygen(key_type: str, level: str, did: str):
 
 
 @main.command()
-@click.option("--level", default="level_3", help="Security level")
+@click.option("--level", type=click.Choice(["level_1", "level_3", "level_5", "hybrid"]), default="level_3", help="Security level")
 def handshake(level: str):
     """Simulate complete mutual PQC wire attestation handshake."""
     sec_level = SecurityLevel(level)
@@ -162,7 +162,7 @@ def demo():
 
 
 @main.command()
-@click.option("--iterations", default=10, help="Number of benchmark iterations")
+@click.option("--iterations", type=click.IntRange(min=1), default=10, help="Number of benchmark iterations")
 def benchmark(iterations: int):
     """Benchmark ML-KEM and ML-DSA performance."""
     console.print(f"[bold cyan]Running PQC Benchmarks ({iterations} iterations)...[/bold cyan]")
