@@ -123,3 +123,34 @@ def test_mcp_stdio_jsonrpc_pipeline(monkeypatch):
     assert output_lines[1]["id"] == 2
     assert "public_key_hex" in json.loads(output_lines[1]["result"]["content"][0]["text"])
     assert "error" in output_lines[2]
+
+
+def _run_stdio(monkeypatch, requests):
+    import io
+    server = FastMCPServer()
+    lines = "".join(json.dumps(r) + "\n" for r in requests)
+    output_stream = io.StringIO()
+    monkeypatch.setattr("sys.stdin", io.StringIO(lines))
+    monkeypatch.setattr("sys.stdout", output_stream)
+    server.run_stdio()
+    return [json.loads(line) for line in output_stream.getvalue().splitlines() if line.strip()]
+
+
+def test_mcp_stdio_answers_initialize_and_skips_notifications(monkeypatch):
+    out = _run_stdio(monkeypatch, [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": {"name": "test-client", "version": "1.0"},
+        }},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/list"},
+    ])
+    assert [msg["id"] for msg in out] == [1, 2, 3]
+    init = out[0]["result"]
+    assert init["protocolVersion"] == "2024-11-05"
+    assert "tools" in init["capabilities"]
+    assert init["serverInfo"]["name"] == "agent-pqc-swarm-transport"
+    assert out[1]["result"] == {}
+    assert len(out[2]["result"]["tools"]) == 8
