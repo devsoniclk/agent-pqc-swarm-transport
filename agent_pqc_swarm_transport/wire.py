@@ -96,6 +96,12 @@ class HandshakeInitiator:
             raise ValueError(f"Invalid state for processing ServerHello: {self.state}")
         if server_hello.session_id != self.session_id:
             raise ValueError("Session ID mismatch in ServerHello")
+        if server_hello.selected_security_level != self.security_level:
+            self.state = HandshakeState.REJECTED
+            raise ValueError(
+                f"Server selected security level {server_hello.selected_security_level.value}, "
+                f"which the client did not offer"
+            )
 
         # 1. Verify server signature over transcript
         unsigned_server_hello = server_hello.model_dump(exclude={"server_signature", "timestamp"})
@@ -215,6 +221,11 @@ class HandshakeResponder:
         Process ClientHello, encapsulate quantum-resistant shared secret,
         sign transcript with ML-DSA, and return ServerHello.
         """
+        if selected_level not in client_hello.supported_security_levels:
+            self.state = HandshakeState.REJECTED
+            raise ValueError(
+                f"Security level {selected_level.value} is not offered in ClientHello"
+            )
         self.session_id = client_hello.session_id
         self.client_did = client_hello.client_did
         self.selected_level = selected_level
