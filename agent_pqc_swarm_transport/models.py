@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import enum
 import json
+import math
 import time
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field, field_validator
@@ -234,6 +235,15 @@ class PQCCapabilityToken(BaseModel):
     expires_at: float
     issued_at: float = Field(default_factory=time.time)
     signature: WireSignature
+
+    @field_validator("max_spend_usd", "expires_at", "issued_at")
+    @classmethod
+    def _must_be_finite(cls, value: float) -> float:
+        # NaN compares false with everything, so a NaN expiry would never pass
+        # its deadline; neither NaN nor infinity survives a JSON round trip.
+        if not math.isfinite(value):
+            raise ValueError("must be a finite number")
+        return value
 
     def canonical_bytes(self) -> bytes:
         """Deterministic canonical bytes representation for signature verification."""
