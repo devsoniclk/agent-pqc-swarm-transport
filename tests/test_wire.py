@@ -381,3 +381,38 @@ def test_signed_packet_roundtrip_and_stripped_signature_is_rejected():
     assert WireTransportEngine.unwrap_packet(
         server_session, server_ratchet, second, peer_dsa_pk_bytes=peer_pk
     ) == b"two"
+
+
+@pytest.mark.parametrize("field", ["session_id", "sender_did", "recipient_did"])
+def test_packet_header_rejects_strings_longer_than_their_length_prefix(field):
+    from pydantic import ValidationError
+
+    from agent_pqc_swarm_transport.models import WirePacketHeader
+
+    fields = {
+        "session_id": "00" * 16,
+        "sequence_number": 0,
+        "sender_did": "did:pqc:a",
+        "recipient_did": "did:pqc:b",
+    }
+    # 21846 three byte characters is 65538 bytes: within 65535 characters but
+    # over the 2 byte length prefix.
+    fields[field] = "\u20ac" * 21846
+    with pytest.raises(ValidationError):
+        WirePacketHeader(**fields)
+
+    # A header that skipped validation must still not be encoded.
+    with pytest.raises(ValueError, match=field):
+        WirePacketHeader.model_construct(**fields).to_associated_data()
+
+    # The largest value that fits still encodes.
+    fields[field] = "a" * 0xFFFF
+    ad = WirePacketHeader(**fields).to_associated_data()
+    assert ("a" * 0xFFFF).encode("utf-8") in ad
+
+
+def test_wrap_packet_with_oversized_did_raises_value_error():
+    _, client_session, client_ratchet, _, _ = _established_pair()
+    client_session.local_did = "did:pqc:" + "x" * 0x10000
+    with pytest.raises(ValueError):
+        WireTransportEngine.wrap_packet(client_session, client_ratchet, b"payload")
