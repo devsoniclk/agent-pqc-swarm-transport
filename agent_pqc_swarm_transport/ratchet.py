@@ -74,7 +74,14 @@ class PQCRatchetSession:
     """
     Cryptographic Ratchet managing per-message symmetric key derivation
     and periodic PQC KEM root key advancement.
+
+    The receive key is chosen by the packet sequence number, so packets that
+    arrive out of order or after a loss still decrypt.
     """
+
+    #: Largest jump ahead of the receive chain a packet may ask for. Bounds the
+    #: work an unauthenticated packet can cause.
+    MAX_SKIP = 1024
 
     def __init__(self, root_key: bytes, is_initiator: bool):
         self.root_key = root_key
@@ -84,6 +91,10 @@ class PQCRatchetSession:
         self.ratchet_epoch: int = 0
         self.send_seq: int = 0
         self.replay_window = SlidingReplayWindow(window_size=64)
+        # Receive chain position: recv_chain_key derives the key for recv_index.
+        self.recv_index: int = 0
+        # Keys of positions passed over while packets arrive out of order.
+        self.skipped_recv_keys: dict[int, bytes] = {}
 
         self._initialize_chains()
 
@@ -122,14 +133,35 @@ class PQCRatchetSession:
         self.send_seq += 1
         return message_key, seq
 
-    def _derive_recv(self) -> bytes:
+    def _derive_recv(self, chain_key: bytes) -> tuple[bytes, bytes]:
+        """One receive chain step: returns (next_chain_key, message_key)."""
         hkdf = HKDF(
             algorithm=hashes.SHA256(),
             length=64,
             salt=b"PQC-Send-Message-Ratchet",
             info=f"epoch-{self.ratchet_epoch}".encode("utf-8"),
         )
-        return hkdf.derive(self.recv_chain_key)
+        derived = hkdf.derive(chain_key)
+        return derived[:32], derived[32:]
+
+    def _walk_recv_chain(self, seq: int) -> tuple[bytes, bytes, dict[int, bytes]]:
+        """
+        Derive the message key for seq from the receive chain without changing
+        state. Returns (message_key, chain_key_after_seq, skipped_keys), where
+        skipped_keys holds the keys of the positions passed over on the way.
+        """
+        if seq in self.skipped_recv_keys:
+            return self.skipped_recv_keys[seq], self.recv_chain_key, {}
+        if seq < self.recv_index:
+            raise ValueError(f"Replay attack detected or packet sequence {seq} expired")
+        if seq - self.recv_index > self.MAX_SKIP:
+            raise ValueError(f"Packet sequence {seq} is too far ahead of the receive chain")
+        chain_key = self.recv_chain_key
+        skipped: dict[int, bytes] = {}
+        for index in range(self.recv_index, seq):
+            chain_key, skipped[index] = self._derive_recv(chain_key)
+        chain_key, message_key = self._derive_recv(chain_key)
+        return message_key, chain_key, skipped
 
     def peek_recv_key(self, seq: int) -> bytes:
         """
@@ -140,14 +172,25 @@ class PQCRatchetSession:
         """
         if not self.replay_window.check(seq):
             raise ValueError(f"Replay attack detected or packet sequence {seq} expired")
-        return self._derive_recv()[32:]
+        return self._walk_recv_chain(seq)[0]
 
     def commit_recv_key(self, seq: int) -> None:
         """Mark seq as received and advance the receive chain."""
         if not self.replay_window.check(seq):
             raise ValueError(f"Replay attack detected or packet sequence {seq} expired")
-        self.recv_chain_key = self._derive_recv()[:32]
+        if seq in self.skipped_recv_keys:
+            del self.skipped_recv_keys[seq]
+        else:
+            _, chain_key, skipped = self._walk_recv_chain(seq)
+            self.skipped_recv_keys.update(skipped)
+            self.recv_chain_key = chain_key
+            self.recv_index = seq + 1
         self.replay_window.update(seq)
+        # Keys for positions that fell out of the replay window can never be
+        # used again; drop them so they cannot leak later.
+        oldest = self.replay_window.max_seq - self.replay_window.window_size
+        for index in [i for i in self.skipped_recv_keys if i <= oldest]:
+            del self.skipped_recv_keys[index]
 
     def step_recv_key(self, seq: int) -> bytes:
         """
@@ -182,5 +225,8 @@ class PQCRatchetSession:
             self.send_chain_key = derived[64:96]
             self.recv_chain_key = derived[32:64]
 
-        # Reset replay window for new epoch
+        # Both chains restart in the new epoch, so sequence numbers restart too.
+        self.send_seq = 0
+        self.recv_index = 0
+        self.skipped_recv_keys = {}
         self.replay_window = SlidingReplayWindow(window_size=64)

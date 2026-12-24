@@ -77,3 +77,64 @@ def test_kem_epoch_advancement_keeps_peers_in_sync():
     assert responder.step_recv_key(seq) == send_key
     reply_key, reply_seq = responder.step_send_key()
     assert initiator.step_recv_key(reply_seq) == reply_key
+
+
+def test_receive_keys_follow_sequence_number_out_of_order():
+    root_key = os.urandom(32)
+    sender = PQCRatchetSession(root_key=root_key, is_initiator=True)
+    receiver = PQCRatchetSession(root_key=root_key, is_initiator=False)
+
+    keys = [sender.step_send_key() for _ in range(5)]
+    for key, seq in [keys[3], keys[0], keys[4], keys[2], keys[1]]:
+        assert receiver.step_recv_key(seq) == key
+
+    with pytest.raises(ValueError, match="Replay attack detected"):
+        receiver.step_recv_key(2)
+
+
+def test_receive_survives_lost_packets():
+    root_key = os.urandom(32)
+    sender = PQCRatchetSession(root_key=root_key, is_initiator=True)
+    receiver = PQCRatchetSession(root_key=root_key, is_initiator=False)
+
+    keys = [sender.step_send_key() for _ in range(10)]
+    # Packets 0 to 8 are lost; packet 9 must still decrypt.
+    key, seq = keys[9]
+    assert receiver.step_recv_key(seq) == key
+
+
+def test_skipped_keys_outside_replay_window_are_dropped():
+    root_key = os.urandom(32)
+    sender = PQCRatchetSession(root_key=root_key, is_initiator=True)
+    receiver = PQCRatchetSession(root_key=root_key, is_initiator=False)
+
+    keys = [sender.step_send_key() for _ in range(200)]
+    key, seq = keys[199]
+    assert receiver.step_recv_key(seq) == key
+    assert len(receiver.skipped_recv_keys) < receiver.replay_window.window_size
+    with pytest.raises(ValueError):
+        receiver.step_recv_key(10)
+
+
+def test_receive_rejects_jump_beyond_max_skip():
+    receiver = PQCRatchetSession(root_key=os.urandom(32), is_initiator=False)
+    with pytest.raises(ValueError, match="too far ahead"):
+        receiver.peek_recv_key(PQCRatchetSession.MAX_SKIP + 1)
+
+
+def test_sequence_numbers_restart_with_each_kem_epoch():
+    root_key = os.urandom(32)
+    initiator = PQCRatchetSession(root_key=root_key, is_initiator=True)
+    responder = PQCRatchetSession(root_key=root_key, is_initiator=False)
+
+    for _ in range(3):
+        key, seq = initiator.step_send_key()
+        assert responder.step_recv_key(seq) == key
+
+    new_kem_secret = os.urandom(32)
+    initiator.advance_kem_epoch(new_kem_secret)
+    responder.advance_kem_epoch(new_kem_secret)
+
+    key, seq = initiator.step_send_key()
+    assert seq == 0
+    assert responder.step_recv_key(seq) == key
