@@ -10,12 +10,14 @@ import hashlib
 from typing import List, Optional
 
 from agent_pqc_swarm_transport.models import (
-    SecurityLevel,
     PQCDSAKeyPair,
     PQCCapabilityToken,
     WireSignature,
 )
-from agent_pqc_swarm_transport.dsa import MLDSAEngine
+from agent_pqc_swarm_transport.dsa import MLDSAEngine, ML_DSA_44, ML_DSA_65, ML_DSA_87
+
+# Signature algorithm name -> security level of the parameter set that made it.
+_DSA_LEVEL_BY_ALGORITHM = {p.name: p.level for p in (ML_DSA_44, ML_DSA_65, ML_DSA_87)}
 
 
 class PQCIdentityEngine:
@@ -94,6 +96,11 @@ class PQCIdentityEngine:
             return False  # Missing capability
 
         # Verify cryptographic signature
+        # Use the parameter set the issuer signed with. verify() also checks the
+        # key and signature sizes, so a relabelled algorithm cannot pass.
+        level = _DSA_LEVEL_BY_ALGORITHM.get(token.signature.algorithm)
+        if level is None:
+            return False
         canonical_data = token.canonical_bytes()
-        ml_dsa = MLDSAEngine(SecurityLevel.LEVEL_3)
+        ml_dsa = MLDSAEngine(level)
         return ml_dsa.verify(canonical_data, token.signature, issuer_pk_bytes)
