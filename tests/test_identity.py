@@ -100,3 +100,29 @@ def test_capability_token_with_unknown_algorithm_is_rejected():
     )
     assert PQCIdentityEngine.verify_capability_token(relabelled, issuer_kp.public_key_bytes()) is False
     assert PQCIdentityEngine.verify_capability_token(unknown, issuer_kp.public_key_bytes()) is False
+
+
+def test_capability_token_cannot_be_split_into_more_capabilities():
+    issuer_kp = MLDSAEngine(SecurityLevel.LEVEL_3).generate_keypair("did:pqc:agent-issuer")
+    token = PQCIdentityEngine.issue_capability_token(
+        issuer_dsa_kp=issuer_kp,
+        subject_did="did:pqc:agent-worker",
+        capabilities=["read,write"],
+    )
+    split = token.model_copy(update={"capabilities": ["read", "write"]})
+    assert PQCIdentityEngine.verify_capability_token(
+        split, issuer_kp.public_key_bytes(), required_capability="write"
+    ) is False
+
+
+def test_capability_token_fields_cannot_shift_across_separators():
+    issuer_kp = MLDSAEngine(SecurityLevel.LEVEL_3).generate_keypair("did:pqc:agent-issuer")
+    token = PQCIdentityEngine.issue_capability_token(
+        issuer_dsa_kp=issuer_kp,
+        subject_did="did:pqc:agent-worker|admin",
+        capabilities=["read"],
+    )
+    shifted = token.model_copy(
+        update={"subject_did": "did:pqc:agent-worker", "capabilities": ["admin|read"]}
+    )
+    assert PQCIdentityEngine.verify_capability_token(shifted, issuer_kp.public_key_bytes()) is False
