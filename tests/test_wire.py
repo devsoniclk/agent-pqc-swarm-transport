@@ -212,3 +212,32 @@ def test_confirmation_for_another_session_is_rejected():
     other = conf.model_copy(update={"session_id": "00" * 16})
     with pytest.raises(ValueError, match="Session ID mismatch"):
         responder.complete_handshake(other, client_dsa_kp.public_key_bytes())
+
+
+@pytest.mark.parametrize("client_level, server_level", [
+    (SecurityLevel.HYBRID, SecurityLevel.LEVEL_3),
+    (SecurityLevel.LEVEL_3, SecurityLevel.LEVEL_1),
+])
+def test_server_refuses_security_level_client_did_not_offer(client_level, server_level):
+    server_dsa_kp = MLDSAEngine(server_level).generate_keypair("did:pqc:server")
+    initiator = HandshakeInitiator("did:pqc:client", security_level=client_level)
+    responder = HandshakeResponder("did:pqc:server", server_dsa_kp)
+    hello = initiator.create_client_hello()
+    with pytest.raises(ValueError, match="not offered in ClientHello"):
+        responder.process_client_hello(hello, selected_level=server_level)
+
+
+def test_client_refuses_server_hello_with_unoffered_security_level():
+    dsa = MLDSAEngine(SecurityLevel.LEVEL_3)
+    server_dsa_kp = dsa.generate_keypair("did:pqc:server")
+    client_dsa_kp = dsa.generate_keypair("did:pqc:client")
+    initiator = HandshakeInitiator("did:pqc:client", security_level=SecurityLevel.LEVEL_3)
+    responder = HandshakeResponder("did:pqc:server", server_dsa_kp)
+    hello = initiator.create_client_hello()
+    server_hello, _ = responder.process_client_hello(hello, selected_level=SecurityLevel.LEVEL_3)
+    downgraded = server_hello.model_copy(update={"selected_security_level": SecurityLevel.LEVEL_1})
+    with pytest.raises(ValueError, match="did not offer"):
+        initiator.process_server_hello(
+            downgraded, server_dsa_kp.public_key_bytes(), client_dsa_kp=client_dsa_kp
+        )
+    assert initiator.state.value == "rejected"
