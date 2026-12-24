@@ -35,7 +35,7 @@
   - 64-bit sliding window anti-replay bitmask defending against replay and packet reordering.
 - **FastMCP Stdio Server & Rich CLI**:
   - Native JSON-RPC 2.0 stdio server offering 8 standard tools for AI agent tool execution.
-  - Rich Click CLI (`agent-pqc`) with `keygen`, `handshake`, `wrap`, `unwrap`, `sign`, `verify`, and `benchmark`.
+  - Rich Click CLI (`agent-pqc`) with `keygen`, `handshake`, `demo`, `benchmark`, and `mcp`.
 
 ---
 
